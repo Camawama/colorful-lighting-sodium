@@ -62,6 +62,12 @@ public final class DynamicLightField {
     public static final int MAX_UPDATE_INTERVAL = 10;
     /** A spot's slab is rebuilt when its direction has turned more than this (the cosine of 12 degrees) from the one it was built with. */
     private static final double TURN_COS = Math.cos(Math.toRadians(12));
+    /**
+     * A spot light whose cone grew or shrank by more than this since its slab was built gets a new slab (2.14.3): the slab is
+     * pruned to the cone it was built for plus {@link #WRAP_MARGIN}, so a beam widened past that (a zoom flashlight opened
+     * up, a provider's headlight whose angle changes) was cut at the old cone's edge for as long as it stood still.
+     */
+    private static final double CONE_STEP = Math.toRadians(1.0);
     private static final float SQRT2 = (float) Math.sqrt(2.0), SQRT3 = (float) Math.sqrt(3.0);
     /** Switch: {@code -Dcolorfullighting.slabWorker=common} builds slabs in one batch at a time on the common pool, as 2.10.2. */
     private static final boolean OWN_WORKER = !"common".equalsIgnoreCase(System.getProperty("colorfullighting.slabWorker", "own"));
@@ -87,14 +93,23 @@ public final class DynamicLightField {
         boolean round() { return falloff == 1 || spot; }
     }
 
+    /** Whether a spot's cone differs from the one its slab was built for by more than {@link #CONE_STEP}. */
+    private static boolean coneChanged(float builtCos, float nowCos) {
+        if (builtCos == nowCos) return false;
+        double was = Math.acos(Math.max(-1.0, Math.min(1.0, builtCos)));
+        double now = Math.acos(Math.max(-1.0, Math.min(1.0, nowCos)));
+        return Math.abs(now - was) > CONE_STEP;
+    }
+
     /** One slot of one texture, holding one light's slab. Written on the render thread; the worker reads a job's copy. */
     private static final class Slab {
         final long key;
         final int cls, slot;
-        /** What the uploaded data was built for: the light's cell, its kind, a spot's direction, the blocks' build and their hash in the box. */
+        /** What the uploaded data was built for: the light's cell, its kind, a spot's direction and cone, the blocks' build and their hash in the box. */
         int cellX = Integer.MIN_VALUE, cellY, cellZ;
         boolean round, spot;
         double dx, dy, dz;
+        float outerCos = 1f;
         int blocksId = -1;
         long regionHash;
         boolean uploaded;
@@ -345,17 +360,19 @@ public final class DynamicLightField {
             boolean moved = due && (s.cellX != l.cellX() || s.cellY != l.cellY() || s.cellZ != l.cellZ());
             boolean kind = s.round != l.round() || s.spot != l.spot;
             boolean turned = due && l.spot && s.spot && (s.dx * l.dx + s.dy * l.dy + s.dz * l.dz) < TURN_COS;
+            // a cone that changed (2.14.3): a wider one reaches past the old slab's pruning, a narrower one is rebuilt exact
+            boolean reshaped = due && l.spot && s.spot && coneChanged(s.outerCos, l.outerCos);
             boolean blocksChanged = s.blocksId != blocksId;
             // a light that moved within its cell with a filter block in its box: the tint behind the block follows it (2.10.3), as
             // often as its slab's builds allow (a tick for a small slab, four for the largest)
             boolean nudged = false;
-            if (SUB_CELL && due && s.tinted && !moved && !kind && !turned) {
+            if (SUB_CELL && due && s.tinted && !moved && !kind && !turned && !reshaped) {
                 double mx = l.x - s.builtX, my = l.y - s.builtY, mz = l.z - s.builtZ;
                 nudged = mx * mx + my * my + mz * mz > NUDGE * NUDGE && ticks - s.builtTick >= Math.max(1, Math.min(4, (int) Math.ceil(s.buildMs / 15f)));
             }
-            if (!moved && !kind && !turned && !blocksChanged && !nudged) continue;
+            if (!moved && !kind && !turned && !reshaped && !blocksChanged && !nudged) continue;
             // the blocks were rebuilt under a slab that otherwise stands: the worker hashes its box and rebuilds only on a change
-            boolean checkOnly = !moved && !kind && !turned && !nudged && s.cellX != Integer.MIN_VALUE;
+            boolean checkOnly = !moved && !kind && !turned && !reshaped && !nudged && s.cellX != Integer.MIN_VALUE;
             s.building = true;
             jobs.add(new Job(s, l, checkOnly, checkOnly ? 2 : nudged ? 1 : 0, sequence++, System.nanoTime()));
         }
@@ -933,6 +950,7 @@ public final class DynamicLightField {
             s.dx = l.dx;
             s.dy = l.dy;
             s.dz = l.dz;
+            s.outerCos = l.outerCos;
             byte[] old = dataByKey.put(s.key, r.data);
             if (old != null) recycle(s.cls, old);
             if (!any) {

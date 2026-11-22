@@ -6,6 +6,14 @@ Planned
 - keep Valkyrien Skies compatibility on every version where VS exists
 - add Sable / Create Aeronautics compatibility alongside Valkyrien Skies where possible
 
+2026-11-21 (2.14.3)
+- A spot light whose cone changes while it stands still is drawn with the new cone. The slab that says where a dynamic
+  light may go (2.10.0) was rebuilt when the light moved to another cell, turned by more than twelve degrees or changed
+  kind, never when only its cone changed, and it is pruned to the cone it was built for plus thirty degrees: a beam opened
+  wider than that kept the old slab and was cut at its edge until the light moved or turned (Lively Lighting 0.11.0's zoom
+  flashlight, a provider's headlight whose angle changes). A change of more than a degree now rebuilds the slab, at the
+  same pace as a turn (`colorfullighting.slabUpdateTicks`).
+
 2026-11-16 (2.14.2)
 - Dynamic lights stay still behind the pause menu of a singleplayer game. The terrain's dynamic lights were placed at
   the game timer's partial tick, which runs on while the game is paused and the world is drawn at the paused moment, so a
