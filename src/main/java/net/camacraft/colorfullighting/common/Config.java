@@ -140,6 +140,18 @@ public class Config {
         float lightEmission = blockState.getLightEmission(level, pos)/15.0f;
         Block block = blockState.getBlock();
 
+        // a mod's override for this block (2.14.4, ColorfulLightingApi.registerBlockLightColorOverride): its colour for this
+        // place wins over emitters.json; the brightness stays the configured one. Nothing but an empty-map check for a block
+        // without one.
+        if (ApiProviderRegistry.hasOverride(block)) {
+            ColorRGB4 overridden = ApiProviderRegistry.getOverrideColor(level.getLevel(), pos, blockState.getBlockState());
+            if (overridden != null) {
+                VariantList<ColorEmitter> config = colorEmitters.get(block);
+                ColorEmitter emitter = config == null ? null : config.resolve(blockState, nbtFor(level, config, pos));
+                return overridden.mul(emitter != null && emitter.overriddenBrightness4 >= 0 ? emitter.overriddenBrightness4 / 15.0f : lightEmission);
+            }
+        }
+
         // Light blocks placed by dynamic lighting mods (Lively Lighting) are colored by the
         // nearby entity that caused them; client-lighting mods are handled by the entity
         // tracking in DynamicLightsCompat instead
@@ -256,6 +268,25 @@ public class Config {
             return AutoEmitterColors.get(blockState, null, null);
         }
         return defaultColor;
+    }
+    /**
+     * The light colour of a block where it stands (2.14.4): a mod's override for this place
+     * ({@code ColorfulLightingApi.registerBlockLightColorOverride}) when it gives one, else {@link #getLightColor(BlockState)}.
+     * For lookups that know the block's level and position (the emissive-block colour of the terrain, the bloom): the level
+     * itself, or a meshing region that carries the level's attachments (Embeddium's world slice); a block without an override
+     * costs an empty-map check.
+     */
+    public static ColorRGB4 getLightColor(@Nullable net.minecraft.world.level.BlockAndTintGetter level, BlockPos pos, @NotNull BlockState blockState) {
+        if (level != null && ApiProviderRegistry.hasOverride(blockState.getBlock())) {
+            net.minecraft.world.level.Level real = level instanceof net.minecraft.world.level.Level l ? l : null;
+            if (real == null && level instanceof LevelAttachments attachments) {
+                var engine = attachments.colorfullighting$getEngine();
+                if (engine != null && engine.getLevel() != null) real = engine.getLevel().getLevel();
+            }
+            ColorRGB4 overridden = real == null ? null : ApiProviderRegistry.getOverrideColor(real, pos, blockState);
+            if (overridden != null) return overridden;
+        }
+        return getLightColor(blockState);
     }
     /** The block's default state's light colour (an "auto" entry's and an unconfigured lamp's automatic colour included). */
     public static ColorRGB4 getLightColor(@Nullable Block block) {

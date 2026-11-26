@@ -9,6 +9,10 @@ import net.minecraft.world.level.block.state.BlockState;
  * {@code emitters.json} (position-dependent, block-entity-dependent, animated, ...). Register
  * via {@link ColorfulLightingApi#registerBlockLightColorProvider}.
  *
+ * <p>The same interface is the colour override of
+ * {@link ColorfulLightingApi#registerBlockLightColorOverride} (2.14.4), which is asked first, for
+ * the one block it was registered for, and wins over {@code emitters.json} where it answers.
+ *
  * <p>Static colors do not need this interface: ship an {@code emitters.json} entry in your
  * assets instead (no compile-time dependency required), or rely on the automatic
  * texture-sampled colors. Providers are consulted for every light-emitting block that has no

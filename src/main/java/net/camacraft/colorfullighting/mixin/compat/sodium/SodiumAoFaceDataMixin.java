@@ -60,7 +60,7 @@ public abstract class SodiumAoFaceDataMixin implements SodiumAoFaceDataExtension
             BlockPos pos = new BlockPos(x, y, z);
 			
 	        BlockState state = level.getBlockState(pos);
-	        var emission = Config.getLightColor(state);
+	        var emission = Config.getLightColor(level, pos, state);
             if (!emission.equals(Config.defaultColor)) {
                 return SodiumPackedLightData.packData(skyLight, ColorRGB8.fromRGB4(emission));
             }

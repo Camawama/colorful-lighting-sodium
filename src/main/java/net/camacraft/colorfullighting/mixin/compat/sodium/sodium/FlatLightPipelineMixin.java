@@ -62,7 +62,7 @@ public class FlatLightPipelineMixin {
 			BlockState state = level.getBlockState(pos);
 			
 			// 3. Only override the light if the block ACTUALLY emits configured light
-			var emission = Config.getLightColor(state);
+			var emission = Config.getLightColor(level, pos, state);
 			if (!emission.equals(Config.defaultColor)) {
 				return SodiumPackedLightData.packData(skyLight, ColorRGB8.fromRGB4(emission));
 			}
@@ -117,7 +117,7 @@ public class FlatLightPipelineMixin {
 				if (LightDataAccess.unpackEM(word)) {
 					BlockState state = level.getBlockState(pos);
 					
-					var emission = Config.getLightColor(state);
+					var emission = Config.getLightColor(level, pos, state);
 					if (!emission.equals(Config.defaultColor)) {
 						lightmap = SodiumPackedLightData.packData(skyLight, ColorRGB8.fromRGB4(emission));
 						overridden = true;

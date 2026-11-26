@@ -58,7 +58,7 @@ public class LevelRendererMixin implements LevelRendererAccessor {
         if(state.emissiveRendering(level, pos)) {
             BlockStateAccessor stateAccessor = new BlockStateWrapper(state);
             if (Config.getEmissionBrightness(stateAccessor) > 0) {
-                var emission = Config.getLightColor(state);
+                var emission = Config.getLightColor(level, pos, state);
                 int emissive = PackedLightData.packData(skyLight, ColorRGB8.fromRGB4(emission));
                 VanillinChestLight.answered(emissive);
                 cir.setReturnValue(emissive);

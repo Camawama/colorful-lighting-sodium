@@ -4,6 +4,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import net.camacraft.colorfullighting.ColorfulLighting;
 import net.camacraft.colorfullighting.accessors.BlockStateWrapper;
 import net.camacraft.colorfullighting.common.Config;
+import net.camacraft.colorfullighting.common.api.ApiProviderRegistry;
 import net.camacraft.colorfullighting.common.util.ColorRGB4;
 import net.camacraft.colorfullighting.compat.dynamiclights.DynamicLightField;
 import net.minecraft.client.Minecraft;
@@ -188,15 +189,28 @@ public final class EmitterVolume {
         return value;
     }
 
-    private static short @org.jetbrains.annotations.Nullable [] cellsOf(@org.jetbrains.annotations.Nullable LevelChunkSection section) {
+    /**
+     * A section's cells; {@code x0, y0, z0} its lowest corner in the world. A light source of a block another mod overrides
+     * the colour of (2.14.4, {@code ColorfulLightingApi.registerBlockLightColorOverride}: a dyed portal) takes that colour for
+     * its place; every other cell is its state's cached value.
+     */
+    private static short @org.jetbrains.annotations.Nullable [] cellsOf(@org.jetbrains.annotations.Nullable LevelChunkSection section,
+                                                                     ClientLevel level, int x0, int y0, int z0) {
         if (section == null || section.hasOnlyAir() || !section.maybeHas(state -> valueOf(state) != 0)) return null;
         short[] cells = new short[4096];
         boolean any = false;
+        BlockPos.MutableBlockPos at = null;
         for (int ly = 0; ly < 16; ly++) {
             for (int lz = 0; lz < 16; lz++) {
                 for (int lx = 0; lx < 16; lx++) {
-                    short value = valueOf(section.getBlockState(lx, ly, lz));
+                    BlockState state = section.getBlockState(lx, ly, lz);
+                    short value = valueOf(state);
                     if (value == 0) continue;
+                    if (isEmitter(value) && ApiProviderRegistry.hasOverride(state.getBlock())) {
+                        if (at == null) at = new BlockPos.MutableBlockPos();
+                        ColorRGB4 c = ApiProviderRegistry.getOverrideColor(level, at.set(x0 + lx, y0 + ly, z0 + lz), state);
+                        if (c != null) value = (short) ((c.red4 & 15) << 12 | (c.green4 & 15) << 8 | (c.blue4 & 15) << 4 | (value & 0xF));
+                    }
                     cells[(lz * 16 + ly) * 16 + lx] = value;
                     any = true;
                 }
@@ -227,7 +241,7 @@ public final class EmitterVolume {
                     int si = cy - minSection;
                     if (column != null && si >= 0 && si < column.length) {
                         try {
-                            cells = cellsOf(column[si]);
+                            cells = cellsOf(column[si], level, cx << 4, cy << 4, cz << 4);
                         } catch (RuntimeException e) {
                             // the section changed under the read: it is as the texture has it until the next look
                             continue;

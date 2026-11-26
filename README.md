@@ -77,6 +77,7 @@ The API is for the cases beyond that:
 *   `CLPackedLight`: safe int math on packed light values, for mods that compare, combine or rebuild them (this is where most rendering mods break).
 *   `ColorfulLightingApi.getLightView`: sample colored light at any position for your own rendering, safe from render and worker threads.
 *   Color providers: register dynamic light colors that JSON can't express (position, state or time dependent).
+*   Color overrides (2.14.4): `registerBlockLightColorOverride(block, provider)` recolours chosen places of a block that `emitters.json` already colours (a dyed nether portal among purple ones); it is asked first, for that block only, and `-1` keeps the configured colour.
 *   Custom level/renderer hooks: opt custom `Level`s (portal mirrors, ship worlds) into colored lighting.
 
 The dependency is optional and client-side, and `CLPackedLight` is dependency-free int math you may simply copy into your mod. For the full overview, including the packed light format, setup instructions and stability guarantees, see the **[API documentation](docs/API.md)**.

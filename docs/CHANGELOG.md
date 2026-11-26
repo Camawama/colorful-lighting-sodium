@@ -6,6 +6,18 @@ Planned
 - keep Valkyrien Skies compatibility on every version where VS exists
 - add Sable / Create Aeronautics compatibility alongside Valkyrien Skies where possible
 
+2026-11-26 (2.14.4)
+- Light colour overrides in the API: `ColorfulLightingApi.registerBlockLightColorOverride(block, provider)` lets a mod
+  give some places of a block a light colour of their own that wins over `emitters.json` (a dyed nether portal among
+  purple ones), answering `0xRRGGBB` for those and `-1` for the rest. Until now a colour provider was asked only for
+  blocks without an `emitters.json` entry, so a configured block could not be recoloured place by place. The override
+  is asked first and only for the block it names (an empty-map check for every other block, an identity lookup for the
+  block itself), from the light worker and the meshing threads; the brightness stays the block's. It is read by the
+  light propagation, by the emissive-block colour of the terrain (vanilla's, Embeddium's and Sodium's flat and smooth
+  pipelines) and by the bloom's light sources, each at the block's own place; position-less lookups (a block item held,
+  a block on a ship or a contraption) keep the configured colour. `CLLightView.notifyBlockChanged` now also has the
+  bloom look at its light sources again within a few ticks. Camafy 0.1.131's dyed portals use it.
+
 2026-11-21 (2.14.3)
 - A spot light whose cone changes while it stands still is drawn with the new cone. The slab that says where a dynamic
   light may go (2.10.0) was rebuilt when the light moved to another cell, turned by more than twelve degrees or changed

@@ -70,6 +70,24 @@ public final class ColorfulLightingApi {
     }
 
     /**
+     * Registers a light colour that wins over the configured one for every placed {@code block} (since 2.14.4). Where
+     * {@link #registerBlockLightColorProvider} is asked only for blocks without an {@code emitters.json} entry, this is
+     * asked first, and only for {@code block}: a mod that colours some of a block's places itself (a dyed portal among
+     * purple ones) answers {@code 0xRRGGBB} for those and {@code -1} for the rest, which keep the configured colour. The
+     * brightness stays the block's (its entry's, or its vanilla emission). Light propagation, the emissive-block colour
+     * of the terrain and the bloom's light sources read it; position-less lookups (an item in the hand, a block on a ship or
+     * a contraption) keep the configured colour.
+     *
+     * <p>Called from the light worker and the chunk meshing threads: the provider must be fast and thread-safe. When its
+     * answer for a position changes, call {@link CLLightView#notifyBlockChanged} for that position on the client thread.
+     * Several overrides for one block are asked in registration order, the first non-negative answer wins. Registration
+     * is thread-safe and cannot be undone.
+     */
+    public static void registerBlockLightColorOverride(net.minecraft.world.level.block.Block block, CLBlockLightColorProvider provider) {
+        ApiProviderRegistry.registerOverride(block, provider);
+    }
+
+    /**
      * Registers a dynamic entity light-color provider. Providers run after explicit
      * {@code entities.json} configuration and before the built-in heuristics; the first
      * non-negative answer wins. Registration is thread-safe and cannot be undone.

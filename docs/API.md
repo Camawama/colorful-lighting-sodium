@@ -160,6 +160,26 @@ Brightness is not part of the provider; it still comes from the state's vanilla
 Entity variant: `registerEntityLightColorProvider(entity -> ...)`, consulted when entities act
 as dynamic light sources.
 
+### Overriding a configured colour (since 2.14.4)
+
+A provider is asked only for blocks without an `emitters.json` entry. To recolour some places of a
+block that has one, register an override for that block: it is asked first, only for that block,
+and its non-negative answer wins over the JSON; `-1` keeps the configured colour for that place.
+
+```java
+ColorfulLightingApi.registerBlockLightColorOverride(Blocks.NETHER_PORTAL, (level, pos, state) -> {
+    int dye = myDyesAt(pos);          // thread-safe read: worker and meshing threads call this
+    return dye < 0 ? -1 : LIGHT[dye]; // 0xRRGGBB, or -1 for the configured purple
+});
+```
+
+The brightness stays the block's (its entry's, or the vanilla emission). The light propagation,
+the emissive-block colour of the terrain and the bloom read the override at the block's place;
+position-less lookups (a block item in the hand, blocks on ships and contraptions) keep the
+configured colour. When an answer changes, call `view.notifyBlockChanged(pos)` on the client
+thread for each position: the light is spread again and the bloom looks again. Blocks without an
+override pay an empty-map check (an identity lookup once any override exists).
+
 ## Dynamic lights (since 2.8.0)
 
 For lights that move or come and go: held torches, burning mobs, lamps on moving ships, flashlights. A mod gives its

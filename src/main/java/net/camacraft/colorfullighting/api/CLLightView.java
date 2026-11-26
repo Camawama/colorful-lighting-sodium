@@ -42,8 +42,9 @@ public interface CLLightView {
     /**
      * Tells the light engine that the light-relevant properties of the block at {@code pos}
      * changed without a regular block update, scheduling a relight. Call this when a
-     * {@link CLBlockLightColorProvider}'s answer for this position changes, or when your mod
-     * mutates light emission in ways the level does not report.
+     * {@link CLBlockLightColorProvider}'s answer for this position changes (a provider's or a
+     * colour override's), or when your mod mutates light emission in ways the level does not
+     * report. Client thread only: the engine's view area is that thread's.
      */
     void notifyBlockChanged(BlockPos pos);
 }

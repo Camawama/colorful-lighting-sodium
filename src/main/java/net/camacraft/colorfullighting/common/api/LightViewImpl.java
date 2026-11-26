@@ -55,5 +55,7 @@ public final class LightViewImpl implements CLLightView {
     public void notifyBlockChanged(BlockPos pos) {
         ColoredLightEngine engine = attachments.colorfullighting$getEngine();
         if (engine != null) engine.onBlockLightPropertiesChanged(pos);
+        // the bloom's light sources looked at again within a few ticks (a light colour override's answer changed, 2.14.4)
+        net.camacraft.colorfullighting.bloom.EmitterVolume.blockChanged(pos.getX(), pos.getY(), pos.getZ());
     }
 }
