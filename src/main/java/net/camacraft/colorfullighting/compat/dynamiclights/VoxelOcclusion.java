@@ -91,7 +91,21 @@ public final class VoxelOcclusion {
     private static volatile int buildId;
 
     /** A finished build with its origin and number, taken whole by a reader on another thread (2.10.3). */
-    record Snapshot(byte[] data, int x, int y, int z, int id) {}
+    record Snapshot(byte[] data, int x, int y, int z, int id, byte @Nullable [] world) {}
+
+    /**
+     * Whether a build keeps the world's own blocks apart too (2.14.5): the volume before the external filler wrote the moving
+     * structures' blocks into it, for the slabs of lights on a structure, whose own blocks are searched in the structure's
+     * grid. Set while such lights have slabs; nothing is copied otherwise.
+     */
+    private static volatile boolean keepWorld;
+    private static final byte[][] worldArrays = new byte[3][];
+    private static volatile byte @Nullable [] currentWorld;
+    private static volatile byte @Nullable [] pinnedWorld;
+
+    static void keepWorld(boolean value) {
+        keepWorld = value;
+    }
 
     private static volatile @Nullable Snapshot snapshot;
     /** The array a slab build is reading now: never the one built into next. */
@@ -123,12 +137,24 @@ public final class VoxelOcclusion {
                 return null;
             }
             pinned = s.data;
+            pinnedWorld = s.world;
             if (snapshot == s) return s;
         }
     }
 
     static void unpin() {
         pinned = null;
+        pinnedWorld = null;
+    }
+
+    /** An array to copy the world's own blocks into: not the latest one, not the one a slab build reads. */
+    private static byte[] takeWorldArray() {
+        byte[] latest = currentWorld, held = pinnedWorld;
+        for (int i = 0; i < worldArrays.length; i++) {
+            if (worldArrays[i] == null) return worldArrays[i] = new byte[BYTES];
+            if (worldArrays[i] != latest && worldArrays[i] != held) return worldArrays[i];
+        }
+        return new byte[BYTES];
     }
 
     /** An array to build into: not the latest finished build, not the one a slab build reads. */
@@ -271,6 +297,12 @@ public final class VoxelOcclusion {
                 }
             }
         }
+        // the world's own blocks, before the structures' are written in (2.14.5), while lights on structures want them
+        byte[] world = null;
+        if (keepWorld && filler != null) {
+            world = takeWorldArray();
+            System.arraycopy(data, 0, world, 0, BYTES);
+        }
         if (filler != null) {
             try {
                 filler.fill(level, ox, oy, oz, SIZE, new BlockWriter() {
@@ -330,11 +362,12 @@ public final class VoxelOcclusion {
             }
         }
         current = data;
+        currentWorld = world;
         currentX = ox;
         currentY = oy;
         currentZ = oz;
         buildId++;
-        snapshot = new Snapshot(data, ox, oy, oz, buildId);
+        snapshot = new Snapshot(data, ox, oy, oz, buildId, world != null ? world : filler == null ? data : null);
         long took = System.nanoTime() - started;
         builds.incrementAndGet();
         buildNanos.addAndGet(took);
@@ -342,7 +375,7 @@ public final class VoxelOcclusion {
     }
 
     /** What stops light: an opaque full cube; what tints it: Colorful Lighting's filters; everything else lets it through, as vanilla's light does mostly. */
-    private static void write(byte[] data, int i, ClientLevel level, LevelWrapper accessor, BlockPos pos, BlockState state) {
+    static void write(byte[] data, int i, ClientLevel level, LevelWrapper accessor, BlockPos pos, BlockState state) {
         if (state.isSolidRender(level, pos)) {
             data[i] = data[i + 1] = data[i + 2] = 0;
             return;

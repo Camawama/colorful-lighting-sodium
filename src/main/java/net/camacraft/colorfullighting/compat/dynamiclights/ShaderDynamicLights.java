@@ -49,14 +49,14 @@ public final class ShaderDynamicLights {
     /** Uniform locations of one program: count, pos[], color[], dir[], invView, slabs, slab[], the three slab textures, their sizes and counts; -1 where missing. */
     private record Locations(int count, int pos, int color, int dir, int invView, int slabs, int slab, int slabTex0, int slabTex1, int slabTex2, int slabSize, int slabCount, int fragSpots,
                              int uvBits, int uvStrength, int uvField, int uvFieldTex, int uvFieldOrigin, int uvFieldSize, int absBits,
-                             int onShip, int darkField, int darkFieldTex, int darkFieldOrigin, int darkFieldSize) {
+                             int onShip, int darkField, int darkFieldTex, int darkFieldOrigin, int darkFieldSize, int structureAxes, int slabWorld) {
         boolean usable() {
             return count >= 0 && pos >= 0 && color >= 0 && dir >= 0;
         }
     }
 
     private static final Map<Integer, Locations> LOCATIONS = new ConcurrentHashMap<>();
-    private static final Locations NONE = new Locations(-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1);
+    private static final Locations NONE = new Locations(-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1);
 
     // the frame's light arrays, built once per frame (keyed by the frame's partial tick and level) and uploaded per pass
     private static float[] pos = new float[MAX_LIGHTS * 4], color = new float[MAX_LIGHTS * 4], dir = new float[MAX_LIGHTS * 4], slab = new float[MAX_LIGHTS * 4];
@@ -68,6 +68,19 @@ public final class ShaderDynamicLights {
     private static final java.nio.FloatBuffer DIR_BUF = org.lwjgl.BufferUtils.createFloatBuffer(MAX_LIGHTS * 4);
     private static final java.nio.FloatBuffer SLAB_BUF = org.lwjgl.BufferUtils.createFloatBuffer(MAX_LIGHTS * 4);
     private static final java.nio.FloatBuffer INV_VIEW_BUF = org.lwjgl.BufferUtils.createFloatBuffer(9);
+    /**
+     * The axes of the structures whose lights have slabs in the structures' own grids this frame (2.14.5): three rows a
+     * structure, each the row of its world-to-structure rotation in xyz. A slab's class and slot name the structure's place
+     * here plus one in hundreds.
+     */
+    private static final float[] structureAxes = new float[DynamicLightField.MAX_STRUCTURES * 12];
+    private static final long[] structureIds = new long[DynamicLightField.MAX_STRUCTURES];
+    private static int structures;
+    private static final java.nio.FloatBuffer STRUCTURE_BUF = org.lwjgl.BufferUtils.createFloatBuffer(DynamicLightField.MAX_STRUCTURES * 12);
+    /** Each light's second slab (2.14.5): a structure's light in the world's grid over the world's own blocks; -1 for none. */
+    private static final float[] slabWorld = new float[MAX_LIGHTS * 4];
+    private static final float[] SLAB_SCRATCH2 = new float[4];
+    private static final java.nio.FloatBuffer SLAB_WORLD_BUF = org.lwjgl.BufferUtils.createFloatBuffer(MAX_LIGHTS * 4);
     private static int count;
     /** How many of the frame's lights are spot lights: they come first in the arrays (the fragments draw them, 2.10.3). */
     private static int spots;
@@ -142,6 +155,7 @@ public final class ShaderDynamicLights {
         builtLevel = level;
         builtPartialTick = partialTick;
         count = 0;
+        structures = 0;
         uvBits0 = uvBits1 = 0;
             absBits0 = absBits1 = 0;
         Camera camera = mc.gameRenderer.getMainCamera();
@@ -193,8 +207,24 @@ public final class ShaderDynamicLights {
             dir[o + 1] = l[9];
             dir[o + 2] = l[10];
             dir[o + 3] = l[11] < 1f ? l[11] : 1f;
-            // the light's slab (2.10.0): its corner relative to the camera and its class and slot, or -1 for none
-            DynamicLightField.slabUniform(fl.key(), cam, SLAB_SCRATCH);
+            // the light's slab (2.10.0): its corner relative to the camera and its class and slot, or -1 for none; a slab in a
+            // structure's grid (2.14.5) with the structure's row of axes
+            if (fl.pose() != null && DynamicLightField.structureSlab(fl.key())) {
+                DynamicLightField.slabUniform(fl.key(), cam, SLAB_SCRATCH, fl.pose(), fl.x(), fl.y(), fl.z(), structureIndex(fl.pose()));
+            } else {
+                DynamicLightField.slabUniform(fl.key(), cam, SLAB_SCRATCH);
+            }
+            // a structure's light's world part (2.14.5): the world's own blocks in the world's grid, its share times the first's
+            if (fl.pose() != null) DynamicLightField.slabUniform(fl.key() ^ DynamicLightField.WORLD_PART, cam, SLAB_SCRATCH2);
+            else SLAB_SCRATCH2[3] = -1f;
+            slabWorld[o] = SLAB_SCRATCH2[3] < 0f ? 0f : SLAB_SCRATCH2[0];
+            slabWorld[o + 1] = SLAB_SCRATCH2[3] < 0f ? 0f : SLAB_SCRATCH2[1];
+            slabWorld[o + 2] = SLAB_SCRATCH2[3] < 0f ? 0f : SLAB_SCRATCH2[2];
+            slabWorld[o + 3] = SLAB_SCRATCH2[3];
+            // a lamp on a ship without a slab yet (2.14.5, with the ship grid): asked for now rather than at the next tick
+            if (SLAB_SCRATCH[3] < 0f && transmission && fl.pose() != null) {
+                DynamicLightField.requestNow(level, fl.key(), fl.x(), fl.y(), fl.z(), l[3], (int) l[13], l[7], l[11] < 1f, l[8], l[9], l[10], l[11], fl.pose());
+            }
             slab[o] = SLAB_SCRATCH[0];
             slab[o + 1] = SLAB_SCRATCH[1];
             slab[o + 2] = SLAB_SCRATCH[2];
@@ -210,6 +240,27 @@ public final class ShaderDynamicLights {
         }
         count = n;
         return count > 0;
+    }
+
+    /** The structure's row of axes this frame, taken now if it has none yet; -1 when every row is taken. */
+    private static int structureIndex(DynamicLightField.Pose pose) {
+        for (int i = 0; i < structures; i++) if (structureIds[i] == pose.structure()) return i;
+        if (structures >= DynamicLightField.MAX_STRUCTURES) return -1;
+        int i = structures++;
+        structureIds[i] = pose.structure();
+        float[] a = pose.axes();
+        for (int r = 0; r < 3; r++) {
+            structureAxes[i * 12 + r * 4] = a[r * 3];
+            structureAxes[i * 12 + r * 4 + 1] = a[r * 3 + 1];
+            structureAxes[i * 12 + r * 4 + 2] = a[r * 3 + 2];
+            structureAxes[i * 12 + r * 4 + 3] = 0f;
+        }
+        return i;
+    }
+
+    /** For tests: the structures whose lights have slabs in their own grids this frame. */
+    public static int structuresThisFrame() {
+        return builtFrame == frameCounter ? structures : 0;
     }
 
     private static double dist2(float[] l, Vec3 cam) {
@@ -282,7 +333,8 @@ public final class ShaderDynamicLights {
                     GL20C.glGetUniformLocation(programHandle, "cl_dynAbsBits"),
                     GL20C.glGetUniformLocation(programHandle, "cl_onShip"), GL20C.glGetUniformLocation(programHandle, "cl_darkField"),
                     GL20C.glGetUniformLocation(programHandle, "cl_darkFieldTex"), GL20C.glGetUniformLocation(programHandle, "cl_darkFieldOrigin"),
-                    GL20C.glGetUniformLocation(programHandle, "cl_darkFieldSize"));
+                    GL20C.glGetUniformLocation(programHandle, "cl_darkFieldSize"), GL20C.glGetUniformLocation(programHandle, "cl_dynShipAxes"),
+                    GL20C.glGetUniformLocation(programHandle, "cl_dynSlabWorld"));
             if (DEBUG_DUMP) dump(programHandle, loc);
             if (!loc.usable()) loc = NONE;
             LOCATIONS.put(programHandle, loc);
@@ -378,6 +430,16 @@ public final class ShaderDynamicLights {
             SLAB_BUF.clear();
             SLAB_BUF.put(slab, 0, count * 4).flip();
             GL20C.glUniform4fv(loc.slab, SLAB_BUF);
+        }
+        if (loc.slabWorld >= 0) {
+            SLAB_WORLD_BUF.clear();
+            SLAB_WORLD_BUF.put(slabWorld, 0, count * 4).flip();
+            GL20C.glUniform4fv(loc.slabWorld, SLAB_WORLD_BUF);
+        }
+        if (loc.structureAxes >= 0 && structures > 0) {
+            STRUCTURE_BUF.clear();
+            STRUCTURE_BUF.put(structureAxes, 0, structures * 12).flip();
+            GL20C.glUniform4fv(loc.structureAxes, STRUCTURE_BUF);
         }
     }
 

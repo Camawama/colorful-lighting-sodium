@@ -47,7 +47,11 @@ public final class DynamicLightField {
     /** The slab classes: the light's cell plus this many cells each way; reaches up to 15, 24 and 48 blocks. */
     static final int[] HALF = {16, 25, 49};
     /** Slabs wanted per class (fewer when the GPU's 3D textures are too short for the stack). */
-    private static final int[] WANT_SLOTS = {32, 16, 4};
+    /**
+     * 2.14.5: 64 of the smallest while lamps on ships are searched in their ships' grids (each takes two slabs: its ship's grid
+     * and the world's), else 32; the GPU's 3D size may allow fewer.
+     */
+    private static final int[] WANT_SLOTS = {"true".equalsIgnoreCase(System.getProperty("colorfullighting.shipGrid", "false")) ? 64 : 32, 16, 4};
     /**
      * The first of the three texture units the slabs are bound at: 24 since 2.10.3, {@code -Dcolorfullighting.slabTextureUnit}
      * for another. They were 12 to 14, and Chunks Fade In keeps its sky texture at 13: two samplers of different kinds on one
@@ -85,12 +89,64 @@ public final class DynamicLightField {
     /** A spot's cells this near its position are always spread from, and so are cells this near its widened cone (cells). */
     private static final double NEAR_KEEP = 2.5, SKIRT = 1.75;
 
-    /** One light as the field takes it: world position, level (0..15, a point light's to 31 since 2.10.1), the falloff and reach, and the cone for a spot. */
-    record Light(long key, double x, double y, double z, float level, int falloff, float range, boolean spot, double dx, double dy, double dz, float outerCos) {
+    /**
+     * Switch (2.14.5, off by default): {@code -Dcolorfullighting.shipGrid=true} gives a light on a moving structure (a lamp on a
+     * Valkyrien Skies ship) two slabs: the structure's blocks in the structure's own grid, and the world's own blocks in the
+     * world's grid (its world part), their shares multiplied. Off, its way is searched in the world's grid with the
+     * structure's blocks written into it, as before. Off by default: its world parts were rebuilt as often as the old slabs
+     * with ships that stir, and a lamp a ship brings still has no slab for its first frame or two.
+     */
+    public static final boolean SHIP_GRID = "true".equalsIgnoreCase(System.getProperty("colorfullighting.shipGrid", "false"));
+    /**
+     * The key bit of a structure light's second slab (2.14.5): the light in the world's grid over the world's own blocks, the
+     * structure's left out. The shaders take its share times the first slab's, which holds the structure's blocks alone.
+     */
+    public static final long WORLD_PART = 0x0080000000000000L;
+    /** A world part's slab follows its light to another cell only when the light went this far from where it was built (blocks). */
+    private static final double WORLD_PART_SLACK = 1.0;
+    /** The most structures whose axes the shaders take in a frame (2.14.5): a light on a ninth has no slab that frame. */
+    public static final int MAX_STRUCTURES = 8;
+    /** A structure's slab is looked at again when its light went this far in the world (blocks) or its axes turned this much. */
+    private static final double STRUCTURE_MOVED = 0.25, STRUCTURE_TURNED = 0.05;
+    /** The fewest ticks between two looks a structure's going asks for (a block changed in its box is looked at sooner). */
+    private static final int STRUCTURE_POSE_TICKS = 2;
+
+    /**
+     * A light's place on a moving structure whose blocks the level keeps at other coordinates (2.14.5): the structure, the light
+     * in the structure's coordinates, and the rotation from the world's axes to the structure's, row by row, of unit scale.
+     */
+    record Pose(long structure, double sx, double sy, double sz, float[] axes) {
+        int cellX() { return (int) Math.floor(sx); }
+        int cellY() { return (int) Math.floor(sy); }
+        int cellZ() { return (int) Math.floor(sz); }
+    }
+
+    /**
+     * One light as the field takes it: world position, level (0..15, a point light's to 31 since 2.10.1), the falloff and reach,
+     * the cone for a spot, and (2.14.5) its place on a moving structure, or null.
+     */
+    record Light(long key, double x, double y, double z, float level, int falloff, float range, boolean spot, double dx, double dy, double dz, float outerCos,
+                 @org.jetbrains.annotations.Nullable Pose pose, boolean worldOnly) {
+        Light(long key, double x, double y, double z, float level, int falloff, float range, boolean spot, double dx, double dy, double dz, float outerCos,
+              @org.jetbrains.annotations.Nullable Pose pose) {
+            this(key, x, y, z, level, falloff, range, spot, dx, dy, dz, outerCos, pose, false);
+        }
+
+        /** The second slab of a light on a structure: the same light in the world's grid, over the world's own blocks alone. */
+        Light worldPart() {
+            return new Light(key ^ WORLD_PART, x, y, z, level, falloff, range, spot, dx, dy, dz, outerCos, null, true);
+        }
+
         int cellX() { return (int) Math.floor(x); }
         int cellY() { return (int) Math.floor(y); }
         int cellZ() { return (int) Math.floor(z); }
         boolean round() { return falloff == 1 || spot; }
+        /** Whether its slab is searched in its structure's grid. */
+        boolean onStructure() { return pose != null && SHIP_GRID; }
+        /** The cell its slab is centred on: in its structure's grid for a light on one, else the world's. */
+        int slabCellX() { return onStructure() ? pose.cellX() : cellX(); }
+        int slabCellY() { return onStructure() ? pose.cellY() : cellY(); }
+        int slabCellZ() { return onStructure() ? pose.cellZ() : cellZ(); }
     }
 
     /** Whether a spot's cone differs from the one its slab was built for by more than {@link #CONE_STEP}. */
@@ -124,6 +180,12 @@ public final class DynamicLightField {
         boolean tinted;
         long builtTick;
         float buildMs;
+        /** Built in its structure's grid (2.14.5): its cells are the structure's, its corner is in the structure's coordinates. */
+        boolean structure;
+        /** The structure's axes it was built or last checked with. */
+        float[] builtAxes;
+        /** A block in its box changed (in the structure, or in the world round it): it is looked at again. */
+        volatile boolean structureDirty;
 
         Slab(long key, int cls, int slot) {
             this.key = key;
@@ -141,6 +203,13 @@ public final class DynamicLightField {
      * moved within its cell, 2 a check of the blocks alone), its place in the queue and when it was asked for.
      */
     private record Job(Slab slab, Light light, boolean checkOnly, int priority, long sequence, long asked) {}
+
+    /** The level the worker reads a structure's blocks and the world round it from (2.14.5). */
+    private static volatile ClientLevel workLevel;
+    /** The slabs built in their structures' grids, for the block changes to look through (2.14.5). Render thread writes. */
+    private static volatile Slab[] structureSlabs = new Slab[0];
+    /** The volume side the search reads: the world's volume, or a structure's grid while one is built (the worker's). */
+    private static int vol = SIZE;
 
     /**
      * A finished rebuild: the light it was built for, the slab's new data (null when the check found the blocks unchanged), the hash
@@ -250,10 +319,34 @@ public final class DynamicLightField {
      * slot; false (and -1 in {@code out[3]}) when the light has no uploaded slab.
      */
     public static boolean slabUniform(long key, Vec3 camera, float[] out) {
+        return slabUniform(key, camera, out, null, 0, 0, 0, -1);
+    }
+
+    /**
+     * {@link #slabUniform(long, Vec3, float[])} for a light that may sit on a moving structure (2.14.5): {@code pose} its place on
+     * it at the frame's moment, {@code x, y, z} where it is in the world then, {@code structureIndex} the row of the structures'
+     * axes the shaders read it by. A slab built in the structure's grid takes its corner where the frame draws it, and its class
+     * and slot gain a hundred times the structure's row plus one; without a pose or a row it has none this frame.
+     */
+    public static boolean slabUniform(long key, Vec3 camera, float[] out, @org.jetbrains.annotations.Nullable Pose pose, double x, double y, double z, int structureIndex) {
         Slab s = byKey.get(key);
         if (s == null || !s.uploaded) {
             out[3] = -1f;
             return false;
+        }
+        if (s.structure) {
+            if (pose == null || structureIndex < 0 || structureIndex >= MAX_STRUCTURES) {
+                out[3] = -1f;
+                return false;
+            }
+            // the corner's place in the world: the light's, and the corner's offset from it in the structure turned back
+            float[] a = pose.axes();
+            double cx = s.originX() - pose.sx(), cy = s.originY() - pose.sy(), cz = s.originZ() - pose.sz();
+            out[0] = (float) (x + a[0] * cx + a[3] * cy + a[6] * cz - camera.x);
+            out[1] = (float) (y + a[1] * cx + a[4] * cy + a[7] * cz - camera.y);
+            out[2] = (float) (z + a[2] * cx + a[5] * cy + a[8] * cz - camera.z);
+            out[3] = s.cls * 1000 + (structureIndex + 1) * 100 + s.slot;
+            return true;
         }
         out[0] = (float) (s.originX() - camera.x);
         out[1] = (float) (s.originY() - camera.y);
@@ -273,6 +366,39 @@ public final class DynamicLightField {
         if (s == null || data == null) return false;
         int half = HALF[s.cls], side = 2 * half + 1;
         int x = blockX - s.originX(), y = blockY - s.originY(), z = blockZ - s.originZ();
+        if (s.structure) {
+            // the block's centre in the structure's grid (2.14.5), from where its light was at the tick
+            Light l = s.latest;
+            Pose p = l == null ? null : l.pose();
+            if (p == null) {
+                out[0] = out[1] = out[2] = 1f;
+                return true;
+            }
+            float[] a = p.axes();
+            double wx = blockX + 0.5 - l.x(), wy = blockY + 0.5 - l.y(), wz = blockZ + 0.5 - l.z();
+            x = (int) Math.floor(p.sx() + a[0] * wx + a[1] * wy + a[2] * wz) - s.originX();
+            y = (int) Math.floor(p.sy() + a[3] * wx + a[4] * wy + a[5] * wz) - s.originY();
+            z = (int) Math.floor(p.sz() + a[6] * wx + a[7] * wy + a[8] * wz) - s.originZ();
+            // the share the structure's blocks leave, times the share the world's own leave (its world part)
+            float r = 1f, g = 1f, b = 1f;
+            if (x >= 0 && y >= 0 && z >= 0 && x < side && y < side && z < side) {
+                int i = ((z * side + y) * side + x) * 4;
+                float detour = (data[i + 3] & 0xFF) / 255f * half;
+                float share = remaining <= 1.0e-3 ? 0f : (float) Math.max(0.0, Math.min(1.0, 1.0 - detour / remaining));
+                r = (data[i] & 0xFF) / 255f * share;
+                g = (data[i + 1] & 0xFF) / 255f * share;
+                b = (data[i + 2] & 0xFF) / 255f * share;
+            }
+            if (visibility(key ^ WORLD_PART, blockX, blockY, blockZ, remaining, out)) {
+                r *= out[0];
+                g *= out[1];
+                b *= out[2];
+            }
+            out[0] = r;
+            out[1] = g;
+            out[2] = b;
+            return true;
+        }
         if (x < 0 || y < 0 || z < 0 || x >= side || y >= side || z >= side) {
             out[0] = out[1] = out[2] = 1f;
             return true;
@@ -300,11 +426,18 @@ public final class DynamicLightField {
         int ox = origin[0], oy = origin[1], oz = origin[2];
         Vec3 cam = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
         List<Light> inside = new ArrayList<>();
+        boolean structures = false;
         for (Light l : lights) {
             int cx = l.cellX() - ox, cy = l.cellY() - oy, cz = l.cellZ() - oz;
             if (cx < 0 || cy < 0 || cz < 0 || cx >= SIZE || cy >= SIZE || cz >= SIZE) continue;
             inside.add(l);
+            // a light on a structure has two slabs (2.14.5): its structure's blocks in the structure's grid, the world's own in the world's
+            if (l.onStructure()) {
+                inside.add(l.worldPart());
+                structures = true;
+            }
         }
+        VoxelOcclusion.keepWorld(structures);
         inside.sort((a, b) -> Double.compare(dist2(a, cam), dist2(b, cam)));
         // the lights that get a slab this tick: the nearest of each class, up to its slots
         int[] taken = new int[3];
@@ -335,6 +468,7 @@ public final class DynamicLightField {
                 continue;
             }
             free(s);
+            reason(11);
         }
         ticks++;
         boolean ownWorker = OWN_WORKER;
@@ -352,12 +486,39 @@ public final class DynamicLightField {
                 s.lastSeen = now;
                 bySlot[cls][slot] = s;
                 byKey.put(l.key, s);
+                reason(10);
             }
             s.latest = l;
             if (!workerIdle || s.building) continue;
+            boolean onStructure = l.onStructure();
+            if (onStructure || s.structure) {
+                // a light on a moving structure (2.14.5): its slab lies in the structure's grid, holds the structure's blocks
+                // alone and moves and turns with it, so only a block of the structure in its box or another cell asks for it
+                boolean fresh = s.cellX == Integer.MIN_VALUE || onStructure != s.structure;
+                boolean moved = !fresh && (s.cellX != l.slabCellX() || s.cellY != l.slabCellY() || s.cellZ != l.slabCellZ()
+                        || s.round != l.round() || s.spot != l.spot || l.spot && coneChanged(s.outerCos, l.outerCos));
+                boolean posed = READ_WORLD_INTO_STRUCTURE && !fresh && !moved && onStructure
+                        && ticks - s.builtTick >= Math.max(STRUCTURE_POSE_TICKS, updateInterval) && poseChanged(s, l);
+                boolean dirty = s.structureDirty;
+                if (!fresh && !moved && !posed && !dirty) continue;
+                s.structureDirty = false;
+                synchronized (structureStats) {
+                    if (dirty) structureStats[5]++;
+                    else if (posed) structureStats[6]++;
+                }
+                // the structure's blocks and the world round it may read the same as they did: the worker compares before it searches
+                boolean check = !fresh && !moved && onStructure;
+                s.building = true;
+                jobs.add(new Job(s, l, check, fresh || moved ? 0 : check ? 1 : 0, sequence++, System.nanoTime()));
+                continue;
+            }
             // a slab that has data follows its light at most every updateInterval ticks (2.10.4); its first build never waits
             boolean due = s.cellX == Integer.MIN_VALUE || ticks - s.builtTick >= updateInterval;
             boolean moved = due && (s.cellX != l.cellX() || s.cellY != l.cellY() || s.cellZ != l.cellZ());
+            // a structure's light in the world's grid (2.14.5) is rebuilt when it went a block from where it was built, not at
+            // every cell border: a ship that stirs on the spot takes its lamps back and forth over one
+            if (moved && l.worldOnly() && s.cellX != Integer.MIN_VALUE && Math.abs(l.x - s.builtX) < WORLD_PART_SLACK
+                    && Math.abs(l.y - s.builtY) < WORLD_PART_SLACK && Math.abs(l.z - s.builtZ) < WORLD_PART_SLACK) moved = false;
             boolean kind = s.round != l.round() || s.spot != l.spot;
             boolean turned = due && l.spot && s.spot && (s.dx * l.dx + s.dy * l.dy + s.dz * l.dz) < TURN_COS;
             // a cone that changed (2.14.3): a wider one reaches past the old slab's pruning, a narrower one is rebuilt exact
@@ -373,13 +534,29 @@ public final class DynamicLightField {
             if (!moved && !kind && !turned && !reshaped && !blocksChanged && !nudged) continue;
             // the blocks were rebuilt under a slab that otherwise stands: the worker hashes its box and rebuilds only on a change
             boolean checkOnly = !moved && !kind && !turned && !reshaped && !nudged && s.cellX != Integer.MIN_VALUE;
+            if (s.cellX == Integer.MIN_VALUE) reason(0);
+            else if (moved) {
+                reason(1);
+                double far = Math.max(Math.abs(l.x - s.builtX), Math.max(Math.abs(l.y - s.builtY), Math.abs(l.z - s.builtZ)));
+                reason(far < 0.25 ? 12 : far < 0.5 ? 13 : far < 1.0 ? 14 : 15);
+            } else if (kind) reason(2);
+            else if (turned) reason(3);
+            else if (reshaped) reason(4);
+            else if (nudged) reason(5);
+            else reason(6);
             s.building = true;
             jobs.add(new Job(s, l, checkOnly, checkOnly ? 2 : nudged ? 1 : 0, sequence++, System.nanoTime()));
         }
         Set<Long> keys = new HashSet<>();
-        for (Slab s : byKey.values()) if (s.uploaded) keys.add(s.key);
+        List<Slab> onStructures = new ArrayList<>();
+        for (Slab s : byKey.values()) {
+            if (s.uploaded) keys.add(s.key);
+            if (s.structure) onStructures.add(s);
+        }
         held = keys;
         lightsHeld = keys.size();
+        workLevel = level;
+        if (onStructures.size() != structureSlabs.length || !onStructures.isEmpty()) structureSlabs = onStructures.toArray(new Slab[0]);
         if (jobs.isEmpty()) return;
         if (ownWorker) {
             queue.addAll(jobs);
@@ -396,6 +573,52 @@ public final class DynamicLightField {
         });
     }
 
+    /**
+     * A light drawn this frame that has no slab and that the field doesn't know yet (2.14.5: a lamp a ship just brought, shown
+     * at once): its slab is queued now instead of at the next tick, so it has one a frame or two later and a lamp inside a
+     * closed hull doesn't light the outside meanwhile. Its world part with it. Nothing when it can't have one (outside the
+     * volume, no free slot, the field off); the next tick takes it over as any light. Render thread.
+     */
+    public static void requestNow(ClientLevel level, long key, double x, double y, double z, float lvl, int falloff, float range, boolean spot,
+                                  double dx, double dy, double dz, float outerCos, @org.jetbrains.annotations.Nullable Pose pose) {
+        if (!enabled || !OWN_WORKER || byKey.containsKey(key) || builtFor != level) return;
+        if (VoxelOcclusion.current() == null) return;
+        int[] origin = VoxelOcclusion.currentOrigin();
+        Light l = new Light(key, x, y, z, Math.min(31f, lvl), falloff, Math.max(1f, range), spot, dx, dy, dz, outerCos, SHIP_GRID ? pose : null);
+        int cx = l.cellX() - origin[0], cy = l.cellY() - origin[1], cz = l.cellZ() - origin[2];
+        if (cx < 0 || cy < 0 || cz < 0 || cx >= SIZE || cy >= SIZE || cz >= SIZE) return;
+        workLevel = level;
+        queueNow(l, level);
+        if (l.onStructure()) {
+            VoxelOcclusion.keepWorld(true);
+            queueNow(l.worldPart(), level);
+        }
+    }
+
+    private static void queueNow(Light l, ClientLevel level) {
+        if (byKey.containsKey(l.key)) return;
+        int cls = classOf(l);
+        if (bySlot[cls] == null) return;
+        int slot = freeSlot(cls);
+        if (slot < 0) return;
+        Slab s = new Slab(l.key, cls, slot);
+        s.lastSeen = level.getGameTime();
+        s.latest = l;
+        s.building = true;
+        bySlot[cls][slot] = s;
+        byKey.put(l.key, s);
+        synchronized (structureStats) {
+            structureStats[7]++;
+        }
+        queue.add(new Job(s, l, false, 0, sequence++, System.nanoTime()));
+        if (worker == null || !worker.isAlive()) {
+            worker = new Thread(DynamicLightField::work, "Colorful Lighting slabs");
+            worker.setDaemon(true);
+            worker.setPriority(Thread.NORM_PRIORITY - 1);
+            worker.start();
+        }
+    }
+
     private static void work() {
         while (true) {
             Job job;
@@ -405,6 +628,35 @@ public final class DynamicLightField {
                 return;
             }
             results.add(run(job));
+        }
+    }
+
+    /**
+     * Why slabs were asked for and what came of it, for tests (2.14.5): {first builds, another cell, another kind, turned,
+     * reshaped, nudged, a check after the blocks were rebuilt, checks that found the box unchanged, checks that found it
+     * changed, of those with the light in another cell than the slab's, slabs made, slabs freed, cell changes by under 0.25
+     * blocks from where the slab was built, under 0.5, under 1, further}.
+     */
+    private static final long[] reasons = new long[16];
+
+    private static void reason(int i) {
+        synchronized (reasons) {
+            reasons[i]++;
+        }
+    }
+
+    public static String reasonStats() {
+        synchronized (reasons) {
+            long[] r = reasons;
+            return String.format(java.util.Locale.ROOT, "first %d, cell %d (by <0.25 %d, <0.5 %d, <1 %d, >=1 %d), kind %d, turned %d, reshaped %d, nudged %d, checks %d "
+                    + "(unchanged %d, changed %d, of those in another cell %d), made %d, freed %d", r[0], r[1], r[12], r[13], r[14], r[15], r[2], r[3], r[4], r[5], r[6],
+                    r[7], r[8], r[9], r[10], r[11]);
+        }
+    }
+
+    public static void resetReasonStats() {
+        synchronized (reasons) {
+            Arrays.fill(reasons, 0L);
         }
     }
 
@@ -452,6 +704,65 @@ public final class DynamicLightField {
         synchronized (stats) {
             for (long[] s : stats) Arrays.fill(s, 0L);
         }
+    }
+
+    /** Whether a structure's light went far enough in the world, or its structure turned enough, for the world round it to shift. */
+    private static boolean poseChanged(Slab s, Light l) {
+        double mx = l.x - s.builtX, my = l.y - s.builtY, mz = l.z - s.builtZ;
+        if (mx * mx + my * my + mz * mz > STRUCTURE_MOVED * STRUCTURE_MOVED) return true;
+        float[] was = s.builtAxes, now = l.pose.axes();
+        if (was == null) return true;
+        for (int i = 0; i < 9; i++) if (Math.abs(was[i] - now[i]) > STRUCTURE_TURNED) return true;
+        return false;
+    }
+
+    /**
+     * A block changed on this client (2.14.5, with {@link VoxelOcclusion#blockChanged}): a slab built in a structure's grid whose
+     * box holds the place, in the structure's coordinates or in the world round its light, is looked at again. Nothing when no
+     * light has such a slab. Render thread.
+     */
+    public static void blockChanged(int x, int y, int z) {
+        Slab[] slabs = structureSlabs;
+        if (slabs.length == 0) return;
+        for (Slab s : slabs) {
+            int half = HALF[s.cls];
+            if (x >= s.originX() && y >= s.originY() && z >= s.originZ() && x <= s.cellX + half && y <= s.cellY + half && z <= s.cellZ + half) {
+                s.structureDirty = true;
+                continue;
+            }
+            if (!READ_WORLD_INTO_STRUCTURE) continue; // the world's blocks are its world part's, which the volume's builds look after
+            // in the world round the light: within the slab's reach of where it was built
+            double dx = x + 0.5 - s.builtX, dy = y + 0.5 - s.builtY, dz = z + 0.5 - s.builtZ;
+            double reach = half * 1.75;
+            if (dx * dx + dy * dy + dz * dz <= reach * reach) s.structureDirty = true;
+        }
+    }
+
+    /**
+     * A chunk came to this client (2.14.5): a slab built in a structure's grid whose box reaches into it, in the structure's
+     * coordinates (a ship's chunk, which comes after the ship itself may) or in the world round its light, is looked at again.
+     */
+    public static void chunkLoaded(int chunkX, int chunkZ) {
+        Slab[] slabs = structureSlabs;
+        if (slabs.length == 0) return;
+        int x0 = chunkX << 4, z0 = chunkZ << 4;
+        for (Slab s : slabs) {
+            int half = HALF[s.cls];
+            if (x0 + 15 >= s.originX() && x0 <= s.cellX + half && z0 + 15 >= s.originZ() && z0 <= s.cellZ + half) {
+                s.structureDirty = true;
+                continue;
+            }
+            if (!READ_WORLD_INTO_STRUCTURE) continue;
+            double dx = Math.max(0.0, Math.max(x0 - s.builtX, s.builtX - (x0 + 16))), dz = Math.max(0.0, Math.max(z0 - s.builtZ, s.builtZ - (z0 + 16)));
+            double reach = half * 1.75;
+            if (dx * dx + dz * dz <= reach * reach) s.structureDirty = true;
+        }
+    }
+
+    /** Whether a light's uploaded slab lies in its structure's grid (its uniform then needs the structure's axes). */
+    public static boolean structureSlab(long key) {
+        Slab s = byKey.get(key);
+        return s != null && s.uploaded && s.structure;
     }
 
     /** The slab class a light's reach wants (0 to 2); a reach beyond the largest is cut to it. */
@@ -510,10 +821,13 @@ public final class DynamicLightField {
         int cls = slab.cls, half = HALF[cls];
         // nothing changes on the slab: whatever asked for the build is asked again should the light come back
         if (slab.dropped) return new Result(job, l, null, slab.regionHash, slab.blocksId, slab.tinted, 0f);
+        if (l.onStructure()) return buildOnStructure(job, l, job.checkOnly && slab.structure && l.slabCellX() == slab.cellX
+                && l.slabCellY() == slab.cellY && l.slabCellZ() == slab.cellZ, start);
         VoxelOcclusion.Snapshot snap = VoxelOcclusion.pinLatest();
         try {
             if (snap == null) return new Result(job, l, null, slab.regionHash, slab.blocksId, slab.tinted, 0f);
-            byte[] blocks = snap.data();
+            // a structure light's world part reads the world's own blocks (2.14.5), the whole volume when none are kept apart yet
+            byte[] blocks = l.worldOnly() && snap.world() != null ? snap.world() : snap.data();
             int ox = snap.x(), oy = snap.y(), oz = snap.z();
             long hash = regionHash(blocks, ox, oy, oz, l.cellX() - half, l.cellY() - half, l.cellZ() - half, 2 * half + 1);
             boolean tinted = hashTinted;
@@ -523,7 +837,12 @@ public final class DynamicLightField {
                     stats[cls][4] += start - job.asked;
                     stats[cls][5] = Math.max(stats[cls][5], start - job.asked);
                 }
+                reason(7);
                 return new Result(job, l, null, hash, snap.id(), tinted, 0f);
+            }
+            if (job.checkOnly) {
+                reason(8);
+                if (l.cellX() != slab.cellX || l.cellY() != slab.cellY || l.cellZ() != slab.cellZ) reason(9);
             }
             byte[] out = take(cls);
             propagate(l, half, blocks, ox, oy, oz, out, tinted);
@@ -540,6 +859,179 @@ public final class DynamicLightField {
         } finally {
             VoxelOcclusion.unpin();
         }
+    }
+
+    // ---- slabs in a structure's grid (2.14.5) ----
+
+    /**
+     * Switch: {@code -Dcolorfullighting.shipGridWorld=true} reads the world's blocks into a structure's grid too, in one slab, as
+     * the first build of 2.14.5 did (no world part). The ground under a turning ship then flickers.
+     */
+    private static final boolean READ_WORLD_INTO_STRUCTURE = Boolean.getBoolean("colorfullighting.shipGridWorld");
+
+    /** The structures' grids being built into, by class: the worker's. */
+    private static final byte[][] structureGrids = new byte[3][];
+    /**
+     * {builds, their nanoseconds, the longest, checks that found the grid unchanged, the nanoseconds reading the grids, looks a
+     * changed block asked for, looks the structure's going asked for}.
+     */
+    private static final long[] structureStats = new long[8];
+
+    /**
+     * For tests: the slabs built in structures' grids since the last reset: builds, their mean and longest milliseconds, checks
+     * that found the structure and the world round it unchanged (no search, no upload), and the mean milliseconds of reading a
+     * grid.
+     */
+    public static String structureStats() {
+        synchronized (structureStats) {
+            long b = structureStats[0], c = structureStats[3];
+            return String.format(java.util.Locale.ROOT, "%d builds, %.2f ms mean, %.2f ms longest, %d unchanged, read %.2f ms mean, asked by %d block changes and %d moves, %d queued at a frame", b,
+                    b == 0 ? 0.0 : structureStats[1] / 1.0e6 / b, structureStats[2] / 1.0e6, c, b + c == 0 ? 0.0 : structureStats[4] / 1.0e6 / (b + c),
+                    structureStats[5], structureStats[6], structureStats[7]);
+        }
+    }
+
+    public static void resetStructureStats() {
+        synchronized (structureStats) {
+            Arrays.fill(structureStats, 0L);
+        }
+    }
+
+    /**
+     * A slab in its structure's grid (2.14.5). The cells are the structure's own, along its axes: each holds the structure's block
+     * there (read from the level at the structure's coordinates, as a ship's blocks are kept in the shipyard), or where the
+     * structure has none, the world's block where the cell's centre is drawn now. The search then runs over that grid as over
+     * the world's volume, so the structure's walls stop the light exactly however it is turned, and the world's blocks it shines
+     * onto stop it as they lie under the structure, to a cell of the structure's grid. A check reads the grid again and searches
+     * only when it reads differently (the structure flying through open air reads the same).
+     */
+    private static Result buildOnStructure(Job job, Light l, boolean checkOnly, long start) {
+        Slab slab = job.slab;
+        int cls = slab.cls, half = HALF[cls], d = 2 * half + 1;
+        ClientLevel level = workLevel;
+        Pose p = l.pose();
+        if (level == null || p == null) return new Result(job, l, null, slab.regionHash, slab.blocksId, slab.tinted, 0f);
+        int bx = p.cellX() - half, by = p.cellY() - half, bz = p.cellZ() - half;
+        byte[] grid = structureGrids[cls];
+        if (grid == null) grid = structureGrids[cls] = new byte[d * d * d * 4];
+        long readStart = System.nanoTime();
+        long hash = readStructure(level, l, p, bx, by, bz, d, grid);
+        boolean tinted = hashTinted;
+        long read = System.nanoTime() - readStart;
+        if (checkOnly && hash == slab.regionHash) {
+            synchronized (structureStats) {
+                structureStats[3]++;
+                structureStats[4] += read;
+            }
+            return new Result(job, l, null, hash, slab.blocksId, tinted, 0f);
+        }
+        // the light in the structure's grid: its place there, a spot's axis turned into the structure's axes
+        float[] a = p.axes();
+        Light local = new Light(l.key(), p.sx(), p.sy(), p.sz(), l.level(), l.falloff(), l.range(), l.spot(),
+                a[0] * l.dx() + a[1] * l.dy() + a[2] * l.dz(), a[3] * l.dx() + a[4] * l.dy() + a[5] * l.dz(), a[6] * l.dx() + a[7] * l.dy() + a[8] * l.dz(),
+                l.outerCos(), null);
+        byte[] out = take(cls);
+        vol = d;
+        try {
+            propagate(local, half, grid, bx, by, bz, out, tinted);
+            dilate(grid, bx, by, bz, bx, by, bz, d, out);
+        } finally {
+            vol = SIZE;
+        }
+        long took = System.nanoTime() - start;
+        synchronized (structureStats) {
+            structureStats[0]++;
+            structureStats[1] += took;
+            structureStats[2] = Math.max(structureStats[2], took);
+            structureStats[4] += read;
+        }
+        synchronized (stats) {
+            stats[cls][0]++;
+            stats[cls][1] += took;
+            stats[cls][2] = Math.max(stats[cls][2], took);
+            stats[cls][4] += start - job.asked;
+            stats[cls][5] = Math.max(stats[cls][5], start - job.asked);
+        }
+        return new Result(job, l, out, hash, slab.blocksId, tinted, took / 1.0e6f);
+    }
+
+    /**
+     * Reads a structure's grid round its light into {@code grid} (four bytes a cell, as the volume holds them) and returns its
+     * hash; {@link #hashTinted} says whether a filter block lies in it. A cell's block is the structure's at that place of its
+     * coordinates; where that is air, the world's block at the point the cell's centre is drawn at (the light's place in the
+     * world, and the cell's offset from the light in the structure turned into the world's axes). A chunk not loaded reads as
+     * air, as the volume's do.
+     */
+    private static long readStructure(ClientLevel level, Light l, Pose p, int bx, int by, int bz, int d, byte[] grid) {
+        net.camacraft.colorfullighting.accessors.LevelWrapper accessor = new net.camacraft.colorfullighting.accessors.LevelWrapper(level);
+        net.minecraft.core.BlockPos.MutableBlockPos pos = new net.minecraft.core.BlockPos.MutableBlockPos();
+        float[] a = p.axes();
+        int minY = level.getMinBuildHeight(), maxY = level.getMaxBuildHeight();
+        long h = 17;
+        boolean filter = false;
+        int shipChunkX = Integer.MIN_VALUE, shipChunkZ = 0, worldChunkX = Integer.MIN_VALUE, worldChunkZ = 0;
+        net.minecraft.world.level.chunk.LevelChunk shipChunk = null, worldChunk = null;
+        for (int z = 0; z < d; z++) {
+            int sz = bz + z;
+            for (int y = 0; y < d; y++) {
+                int sy = by + y;
+                for (int x = 0; x < d; x++) {
+                    int sx = bx + x;
+                    int i = ((z * d + y) * d + x) * 4;
+                    net.minecraft.world.level.block.state.BlockState state = null;
+                    if (sy >= minY && sy < maxY) {
+                        if ((sx >> 4) != shipChunkX || (sz >> 4) != shipChunkZ) {
+                            shipChunkX = sx >> 4;
+                            shipChunkZ = sz >> 4;
+                            net.minecraft.world.level.chunk.ChunkAccess c = level.getChunk(shipChunkX, shipChunkZ, net.minecraft.world.level.chunk.ChunkStatus.FULL, false);
+                            shipChunk = c instanceof net.minecraft.world.level.chunk.LevelChunk lc ? lc : null;
+                        }
+                        if (shipChunk != null) {
+                            net.minecraft.world.level.chunk.LevelChunkSection section = shipChunk.getSection(shipChunk.getSectionIndex(sy));
+                            if (!section.hasOnlyAir()) {
+                                state = section.getBlockState(sx & 15, sy & 15, sz & 15);
+                                if (state.isAir()) state = null;
+                                else pos.set(sx, sy, sz);
+                            }
+                        }
+                    }
+                    if (state == null && READ_WORLD_INTO_STRUCTURE) {
+                        // the world where this cell's centre is drawn (the one-slab way: its ground flickers under a turning ship)
+                        double ox = sx + 0.5 - p.sx(), oy = sy + 0.5 - p.sy(), oz = sz + 0.5 - p.sz();
+                        int wx = (int) Math.floor(l.x() + a[0] * ox + a[3] * oy + a[6] * oz);
+                        int wy = (int) Math.floor(l.y() + a[1] * ox + a[4] * oy + a[7] * oz);
+                        int wz = (int) Math.floor(l.z() + a[2] * ox + a[5] * oy + a[8] * oz);
+                        if (wy >= minY && wy < maxY) {
+                            if ((wx >> 4) != worldChunkX || (wz >> 4) != worldChunkZ) {
+                                worldChunkX = wx >> 4;
+                                worldChunkZ = wz >> 4;
+                                net.minecraft.world.level.chunk.ChunkAccess c = level.getChunk(worldChunkX, worldChunkZ, net.minecraft.world.level.chunk.ChunkStatus.FULL, false);
+                                worldChunk = c instanceof net.minecraft.world.level.chunk.LevelChunk lc ? lc : null;
+                            }
+                            if (worldChunk != null) {
+                                net.minecraft.world.level.chunk.LevelChunkSection section = worldChunk.getSection(worldChunk.getSectionIndex(wy));
+                                if (!section.hasOnlyAir()) {
+                                    state = section.getBlockState(wx & 15, wy & 15, wz & 15);
+                                    if (state.isAir()) state = null;
+                                    else pos.set(wx, wy, wz);
+                                }
+                            }
+                        }
+                    }
+                    if (state == null) {
+                        grid[i] = grid[i + 1] = grid[i + 2] = (byte) 255;
+                    } else {
+                        VoxelOcclusion.write(grid, i, level, accessor, pos, state);
+                    }
+                    grid[i + 3] = 0;
+                    int v = (grid[i] & 0xFF) << 16 | (grid[i + 1] & 0xFF) << 8 | (grid[i + 2] & 0xFF);
+                    if (v != 0 && v != 0xFFFFFF) filter = true;
+                    h = h * 31 + v;
+                }
+            }
+        }
+        hashTinted = filter;
+        return h;
     }
 
     /**
@@ -633,8 +1125,8 @@ public final class DynamicLightField {
             double wx = lx + 0.5 - px, wy = ly + 0.5 - py, wz = lz + 0.5 - pz;
             if (subCell && li != si && blendBack(lx, ly, lz, d, wx, wy, wz, blocks, vx, vy, vz)) {
                 float or = 1f, og = 1f, ob = 1f, run = 0f;
-                if (vx >= 0 && vy >= 0 && vz >= 0 && vx < SIZE && vy < SIZE && vz < SIZE) {
-                    int bi = ((vz * SIZE + vy) * SIZE + vx) * 4;
+                if (vx >= 0 && vy >= 0 && vz >= 0 && vx < vol && vy < vol && vz < vol) {
+                    int bi = ((vz * vol + vy) * vol + vx) * 4;
                     int share = blocks[bi + 3] & 0xFF;
                     if (share == 0) {
                         or = (blocks[bi] & 0xFF) / 255f;
@@ -676,8 +1168,8 @@ public final class DynamicLightField {
                 if (nx < 0 || ny < 0 || nz < 0 || nx >= d || ny >= d || nz >= d) continue;
                 int nvx = vx + NX[n], nvy = vy + NY[n], nvz = vz + NZ[n];
                 int tr8 = 255, tg8 = 255, tb8 = 255, share = 0, bi = -1;
-                if (nvx >= 0 && nvy >= 0 && nvz >= 0 && nvx < SIZE && nvy < SIZE && nvz < SIZE) {
-                    bi = ((nvz * SIZE + nvy) * SIZE + nvx) * 4;
+                if (nvx >= 0 && nvy >= 0 && nvz >= 0 && nvx < vol && nvy < vol && nvz < vol) {
+                    bi = ((nvz * vol + nvy) * vol + nvx) * 4;
                     tr8 = blocks[bi] & 0xFF;
                     tg8 = blocks[bi + 1] & 0xFF;
                     tb8 = blocks[bi + 2] & 0xFF;
@@ -779,8 +1271,8 @@ public final class DynamicLightField {
 
     /** Whether a volume cell lets light through; a cell outside the volume is taken as air. */
     private static boolean open(byte[] blocks, int x, int y, int z) {
-        if (x < 0 || y < 0 || z < 0 || x >= SIZE || y >= SIZE || z >= SIZE) return true;
-        int i = ((z * SIZE + y) * SIZE + x) * 4;
+        if (x < 0 || y < 0 || z < 0 || x >= vol || y >= vol || z >= vol) return true;
+        int i = ((z * vol + y) * vol + x) * 4;
         return blocks[i] != 0 || blocks[i + 1] != 0 || blocks[i + 2] != 0;
     }
 
@@ -852,14 +1344,14 @@ public final class DynamicLightField {
     private static void dilate(byte[] blocks, int ox, int oy, int oz, int bx, int by, int bz, int side, byte[] out) {
         for (int z = 0; z < side; z++) {
             int vz = bz + z - oz;
-            if (vz < 0 || vz >= SIZE) continue;
+            if (vz < 0 || vz >= vol) continue;
             for (int y = 0; y < side; y++) {
                 int vy = by + y - oy;
-                if (vy < 0 || vy >= SIZE) continue;
+                if (vy < 0 || vy >= vol) continue;
                 for (int x = 0; x < side; x++) {
                     int vx = bx + x - ox;
-                    if (vx < 0 || vx >= SIZE) continue;
-                    int bi = ((vz * SIZE + vy) * SIZE + vx) * 4;
+                    if (vx < 0 || vx >= vol) continue;
+                    int bi = ((vz * vol + vy) * vol + vx) * 4;
                     if (blocks[bi] != 0 || blocks[bi + 1] != 0 || blocks[bi + 2] != 0) continue;
                     int best = -1, bestDetour = 256;
                     for (int n = 0; n < 6; n++) {
@@ -935,16 +1427,28 @@ public final class DynamicLightField {
                 if (!byKey.containsKey(s.key) && bySlot[s.cls] != null && s.slot < bySlot[s.cls].length && bySlot[s.cls][s.slot] == s) bySlot[s.cls][s.slot] = null;
                 continue;
             }
-            if (r.data == null) continue; // the blocks under it were unchanged
+            if (r.data == null) {
+                // the blocks under it were unchanged; a structure's slab was checked where its light now is (2.14.5)
+                if (s.structure && r.light.onStructure() && s.cellX != Integer.MIN_VALUE) {
+                    s.builtX = r.light.x();
+                    s.builtY = r.light.y();
+                    s.builtZ = r.light.z();
+                    s.builtAxes = r.light.pose().axes();
+                    s.builtTick = ticks;
+                }
+                continue;
+            }
             Light l = r.light;
             s.builtX = l.x;
             s.builtY = l.y;
             s.builtZ = l.z;
             s.builtTick = ticks;
             s.buildMs = r.ms;
-            s.cellX = l.cellX();
-            s.cellY = l.cellY();
-            s.cellZ = l.cellZ();
+            s.structure = l.onStructure();
+            s.builtAxes = s.structure ? l.pose().axes() : null;
+            s.cellX = l.slabCellX();
+            s.cellY = l.slabCellY();
+            s.cellZ = l.slabCellZ();
             s.round = l.round();
             s.spot = l.spot;
             s.dx = l.dx;

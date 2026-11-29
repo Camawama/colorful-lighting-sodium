@@ -327,8 +327,29 @@ public final class DynamicLightsCompat {
 
     /** Collects every external provider's lights at a moment of the frame (1 = the tick's positions). */
     static void collectExternal(ClientLevel level, float partialTick, java.util.function.Consumer<DynamicSource> out) {
+        collectExternal(level, partialTick, out, null);
+    }
+
+    /**
+     * The places on moving structures the providers gave with their lights at the tick (2.14.5, {@code DynamicLightSink.structure}),
+     * by light key; filled at each tick's gathering, read by the field's lights. Client thread.
+     */
+    private static final Map<Long, DynamicLightField.Pose> tickPoses = new HashMap<>();
+    /** The same at the frame's moment, for the shaders. Render thread. */
+    private static final Map<Long, DynamicLightField.Pose> framePoses = new HashMap<>();
+
+    /** {@link #collectExternal(ClientLevel, float, java.util.function.Consumer)}, the lights' places on structures into {@code poses}. */
+    static void collectExternal(ClientLevel level, float partialTick, java.util.function.Consumer<DynamicSource> out,
+                                @Nullable Map<Long, DynamicLightField.Pose> poses) {
         if (EXTERNAL.isEmpty()) return;
         net.camacraft.colorfullighting.api.dynamic.DynamicLightSink sink = new net.camacraft.colorfullighting.api.dynamic.DynamicLightSink() {
+            @Override
+            public void structure(long ownerKey, long structureId, double sx, double sy, double sz, float[] worldToStructure) {
+                if (poses == null || !DynamicLightField.SHIP_GRID || worldToStructure == null || worldToStructure.length < 9) return;
+                if (!Double.isFinite(sx) || !Double.isFinite(sy) || !Double.isFinite(sz)) return;
+                poses.put(ownerKey, new DynamicLightField.Pose(structureId, sx, sy, sz, java.util.Arrays.copyOf(worldToStructure, 9)));
+            }
+
             @Override
             public void point(long ownerKey, double x, double y, double z, float lvl, int rgb, int falloff, float range) {
                 point(ownerKey, x, y, z, lvl, rgb, falloff, range, 1f);
@@ -383,7 +404,11 @@ public final class DynamicLightsCompat {
      * x, y, z, level, r, g, b (0..1), range, direction x, y, z, the cosines of the outer and inner half angles, the falloff,
      * and 1 for a blacklight (2.11.0).
      */
-    public record FrameLight(long key, float[] v) {}
+    public record FrameLight(long key, float[] v, @Nullable DynamicLightField.Pose pose, double x, double y, double z) {
+        public FrameLight(long key, float[] v) {
+            this(key, v, null, v[0], v[1], v[2]);
+        }
+    }
 
     /** The external lights at a moment of the frame, for the shader path: positions, colours, shapes. */
     public static List<FrameLight> externalLightsForFrame(ClientLevel level, float partialTick) {
@@ -392,7 +417,7 @@ public final class DynamicLightsCompat {
         for (DynamicSource s : frameSources(level, partialTick)) {
             out.add(new FrameLight(s.key, new float[]{(float) s.x, (float) s.y, (float) s.z, s.level, s.color.red4 / 15f,
                     s.color.green4 / 15f, s.color.blue4 / 15f, s.range, (float) s.dx, (float) s.dy, (float) s.dz, s.outerCos, s.innerCos, s.falloff,
-                    s.color == ColorRGB4.UV ? 1f : 0f, s.color.absorbs ? 1f : 0f}));
+                    s.color == ColorRGB4.UV ? 1f : 0f, s.color.absorbs ? 1f : 0f}, framePoses.isEmpty() ? null : framePoses.get(s.key), s.x, s.y, s.z));
         }
         return out;
     }
@@ -514,7 +539,8 @@ public final class DynamicLightsCompat {
         List<DynamicLightField.Light> out = new ArrayList<>();
         for (DynamicSource s : sources) {
             if (!s.external || s.level <= 0f) continue;
-            out.add(new DynamicLightField.Light(s.key, s.x, s.y, s.z, Math.min(ShaderDynamicLights.MAX_LEVEL, s.level), s.falloff, Math.max(1f, s.range), s.isSpot(), s.dx, s.dy, s.dz, s.outerCos));
+            out.add(new DynamicLightField.Light(s.key, s.x, s.y, s.z, Math.min(ShaderDynamicLights.MAX_LEVEL, s.level), s.falloff, Math.max(1f, s.range), s.isSpot(), s.dx, s.dy, s.dz, s.outerCos,
+                    tickPoses.isEmpty() ? null : tickPoses.get(s.key)));
         }
         return out;
     }
@@ -664,7 +690,8 @@ public final class DynamicLightsCompat {
         long frame = ShaderDynamicLights.frame();
         if (frame != frameSourcesFrame || level != frameSourcesLevel || partialTick != frameSourcesPartialTick) {
             List<DynamicSource> list = new ArrayList<>();
-            collectExternal(level, partialTick, list::add);
+            framePoses.clear();
+            collectExternal(level, partialTick, list::add, framePoses);
             frameSources = list.isEmpty() ? NO_SOURCES : list.toArray(new DynamicSource[0]);
             frameSourcesFrame = frame;
             frameSourcesLevel = level;
@@ -913,7 +940,8 @@ public final class DynamicLightsCompat {
         LevelAttachments attachments = (LevelAttachments) level;
         boolean mirrors = VsCompat.hasShipMirrors(attachments);
         List<DynamicSource> collected = new ArrayList<>();
-        collectExternal(level, 1.0f, collected::add);
+        tickPoses.clear();
+        collectExternal(level, 1.0f, collected::add, tickPoses);
         // virtual emitters: while meshes bake, point lights become lamps the engine propagates (occluded, coloured); the
         // cells that changed since last tick are told to the engine as block light changes
         boolean propagate = meshes && externalPropagation;

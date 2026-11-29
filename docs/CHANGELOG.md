@@ -6,6 +6,36 @@ Planned
 - keep Valkyrien Skies compatibility on every version where VS exists
 - add Sable / Create Aeronautics compatibility alongside Valkyrien Skies where possible
 
+2026-11-28 (2.14.5)
+- A lamp on a Valkyrien Skies ship can have its way searched in the ship's own grid of blocks (off by default,
+  `-Dcolorfullighting.shipGrid=true`; see the end for why). A provider may now say that a light sits on a moving structure
+  whose blocks the level keeps at other coordinates (`DynamicLightSink.structure(key, structureId, sx, sy, sz,
+  worldToStructure)`: its place in the structure's coordinates and the rotation from the world's axes to the structure's).
+  Such a light then has two slabs: one of the structure's own cells along its axes, holding the structure's blocks alone
+  (read from the level at the structure's coordinates, a ship's shipyard), and one in the world's grid holding the world's
+  own blocks alone (the volume as it was before the structures' blocks were written into it, kept apart while such lights
+  are about). The shaders take the share each slab leaves and multiply them, reading the first along the structure's axes
+  (up to eight structures a frame, `cl_dynShipAxes`, `cl_dynSlabWorld`), so the ship's walls stop its lamps' light exactly
+  however it is turned and the world's ground and walls stop it as exactly as any light's. The structure's slab moves and
+  turns with its ship and is built again only when a block of the ship in its box changes or a chunk of the ship comes;
+  the world part follows its light when it went a block from where it was built. A lamp on a ship that has no slab yet has
+  it asked for at the frame it is first drawn, not at the next tick. The world's own lights, a world lamp lighting a ship
+  beside it and a lamp on a ship drawn at another size keep the one world grid with the ships' blocks in it.
+  Measured (six ships of four lamps each, held still and then turning, and a one-block ship tumbling): a first version
+  that read the world's blocks into the ship's grid as well, in one slab, rebuilt nothing while the ships stirred (1,197
+  looks that read the same in ten seconds, 1.35 ms each, against 2,301 rebuilds at 4.0 ms and 71 ms of uploads the way
+  before), but the ground under a tumbling ship became a staircase of the ship's cells and flickered (48 steps of up to
+  24 of 255); `-Dcolorfullighting.shipGridWorld=true` keeps that way for comparison. The two slabs don't flicker (no step
+  in the tumble), but their world parts were rebuilt as often as the old slabs with those stirring ships (2,275 at 4.1 ms
+  in ten seconds), frames the same (2.44 and 2.40 ms), and a closed hull assembled round a glowstone still lit the floor
+  round it for two frames before its slabs were up. So it stays off until the world parts follow their lights less
+  often and a ship's new lamp has its slabs on its first frame. (The rebuild counts above were taken while Lively
+  Lighting gave two lamps of a ship one key, fixed in its 0.11.4; with distinct keys the way before rebuilds no slab of a
+  ship standing still and 353 in ten seconds of six turning.)
+- For tests: `DynamicLightField.reasonStats()` / `resetReasonStats()` count why each slab was asked for (its first build,
+  another cell and how far from where it was built, a turn, a cone, a nudge, a check of the blocks) and what the checks
+  found; the counting is a few increments a build.
+
 2026-11-26 (2.14.4)
 - Light colour overrides in the API: `ColorfulLightingApi.registerBlockLightColorOverride(block, provider)` lets a mod
   give some places of a block a light colour of their own that wins over `emitters.json` (a dyed nether portal among

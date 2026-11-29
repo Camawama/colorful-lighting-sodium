@@ -84,4 +84,21 @@ public interface DynamicLightSink {
      */
     void spot(long ownerKey, double x, double y, double z, double dirX, double dirY, double dirZ, float outerDegrees, float innerDegrees,
               float level, int rgb, float range);
+
+    /**
+     * Says that the light just given (by its key) sits on a moving structure whose blocks are kept in the level at other
+     * coordinates, as a Valkyrien Skies ship's are in the shipyard. Where the light may go is then searched twice:
+     * in the structure's own grid of blocks along its own axes, so its walls stop the light exactly however the structure is
+     * turned, and in the world's grid over the world's own blocks; the shaders multiply the two (off by default in 2.14.5,
+     * {@code -Dcolorfullighting.shipGrid=true}).
+     * {@code structureId} tells structures apart (lights of one structure share its axes); {@code sx, sy, sz} is the light's
+     * place in the structure's coordinates; {@code worldToStructure} the rotation from the world's axes to the structure's,
+     * nine numbers row by row, of unit scale (a structure drawn at another size is left to the world's grid). Call it right
+     * after the light's {@code point} or {@code spot}, with the same key; a build before 2.14.5 has no such method, look it
+     * up by reflection.
+     *
+     * @since 2.14.5
+     */
+    default void structure(long ownerKey, long structureId, double sx, double sy, double sz, float[] worldToStructure) {
+    }
 }

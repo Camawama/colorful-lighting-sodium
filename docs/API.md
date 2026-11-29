@@ -206,6 +206,15 @@ sky light alone). `point(..., blocksPerLevel)` (2.10.6) makes a light lose a lev
 ship drawn at twice its size). Look the flags up by reflection when supporting older builds, as each field's javadoc
 says.
 
+A light on a moving structure whose blocks the level keeps elsewhere (a lamp on a Valkyrien Skies ship, whose blocks live
+in the shipyard) can say so right after its `point` or `spot` (2.14.5):
+`sink.structure(myLightKey, shipId, shipyardX, shipyardY, shipyardZ, worldToShipRows)`, with the light's place in the
+structure's coordinates and the rotation from the world's axes to the structure's (nine floats, row by row, unit scale).
+The light then has two slabs, the structure's blocks in the structure's own grid along its axes and the world's own blocks
+in the world's grid, their shares multiplied, so the structure's walls stop it exactly however it is turned. Up to eight
+structures a frame are drawn so. Off by default in 2.14.5 (`-Dcolorfullighting.shipGrid=true` turns it on): a call is
+taken and ignored while it is off.
+
 ## Fluorescence (since 2.14.0)
 
 Entities that glow under a blacklight whatever their own colours (a scorpion, bones, a jellyfish):

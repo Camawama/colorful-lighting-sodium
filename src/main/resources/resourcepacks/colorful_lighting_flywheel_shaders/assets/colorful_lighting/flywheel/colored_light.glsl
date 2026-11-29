@@ -88,13 +88,23 @@ uniform sampler3D cl_dynSlabTex1;
 uniform sampler3D cl_dynSlabTex2;
 uniform vec3 cl_dynSlabSize;
 uniform vec3 cl_dynSlabCount;
+// A slab in a ship's own grid (2.14.5): its class and slot gain a hundred times its ship's row plus one, and its cells lie
+// along the ship's axes; cl_dynShipAxes holds three rows a ship (xyz each), the rotation from the world's axes to the ship's.
+uniform vec4 cl_dynShipAxes[24];
+// A ship's lamp's second slab (2.14.5): the world's own blocks in the world's grid; its share times the first slab's, which
+// holds the ship's blocks alone. w -1 for every other light.
+uniform vec4 cl_dynSlabWorld[CL_DYN_MAX];
 
 vec3 cl_dynVisibility(vec4 s, vec3 at, float remaining) {
     int cls = int(s.w / 1000.0);
     float slot = s.w - float(cls) * 1000.0;
+    int ship = int(slot / 100.0) - 1;
+    slot -= float(ship + 1) * 100.0;
     float size = cls == 0 ? cl_dynSlabSize.x : cls == 1 ? cl_dynSlabSize.y : cl_dynSlabSize.z;
     float count = cls == 0 ? cl_dynSlabCount.x : cls == 1 ? cl_dynSlabCount.y : cl_dynSlabCount.z;
-    vec3 local = clamp(at - s.xyz, vec3(0.5), vec3(size - 0.5));
+    vec3 off = at - s.xyz;
+    if (ship >= 0) off = vec3(dot(cl_dynShipAxes[ship * 3].xyz, off), dot(cl_dynShipAxes[ship * 3 + 1].xyz, off), dot(cl_dynShipAxes[ship * 3 + 2].xyz, off));
+    vec3 local = clamp(off, vec3(0.5), vec3(size - 0.5));
     vec3 tc = vec3(local.xy / size, (slot * size + local.z) / (size * count));
     vec4 v = cls == 0 ? texture(cl_dynSlabTex0, tc) : cls == 1 ? texture(cl_dynSlabTex1, tc) : texture(cl_dynSlabTex2, tc);
     float detour = v.a * (size - 1.0) * 0.5;
@@ -186,6 +196,8 @@ vec3 cl_dynamicLight(vec3 wrel, vec3 normal) {
         vec3 light = c.rgb * (min(l, 15.0) / 15.0);
         vec4 s = cl_dynSlab[i];
         if (cl_dynSlabs > 0 && s.w >= 0.0) light *= cl_dynVisibility(s, at, remaining);
+        vec4 sw = cl_dynSlabWorld[i];
+        if (cl_dynSlabs > 0 && sw.w >= 0.0) light *= cl_dynVisibility(sw, at, remaining);
         if ((((i < 32 ? cl_dynAbsBits.x : cl_dynAbsBits.y) >> (i & 31)) & 1) != 0) {
             // a light that absorbs (2.12.0): what it would have added is taken away instead
             cl_absAcc = max(cl_absAcc, light);
