@@ -162,6 +162,9 @@ public final class DhColorCache {
      * the next one; nothing is lost.
      */
     public void drainDirtySections(java.util.function.LongConsumer consumer) {
+        // asked every frame: a set that grew large while land loaded keeps its table, and walking it empty cost 0.15% of
+        // the render thread (2.14.6)
+        if (dirtySections.isEmpty()) return;
         var it = dirtySections.iterator();
         while (it.hasNext()) {
             long pos = it.next();

@@ -6,6 +6,34 @@ Planned
 - keep Valkyrien Skies compatibility on every version where VS exists
 - add Sable / Create Aeronautics compatibility alongside Valkyrien Skies where possible
 
+2026-11-30 (2.14.7)
+- Framed Blocks: a framed block lights as the block in it (its camo). A framed trapdoor or door with glass in it stopped
+  light like a wooden one: their panel stops light unless a filter is set for the block's id, and the frame's id has
+  none. A framed block with stained glass in it didn't tint, as filters were looked up by the frame's id. Now the
+  filters (tint and absorption) are the camo's, and a framed panel whose camo has no filter stops as much light as the
+  camo itself does (glass passes, stone stops; an empty frame stays opaque as before). A changed camo relights at once
+  (it arrives as block entity data, with no block change or vanilla light check). The same tint reaches dynamic lights
+  through Colorful Lighting's occlusion grid. Cost: whether a block is a framed one is answered once per block and
+  kept; only for a framed block is its block entity read. Nothing changes without Framed Blocks
+  (`compat.framedblocks.FramedCamo`). Harness `cl_framed`.
+
+2026-11-30 (2.14.6)
+- Distant Horizons' LODs cost less of the render thread. DH asks the colour program to bind once for every LOD buffer
+  (hundreds a frame at 128 chunks), and each time it asked the driver which program was bound (`glGetInteger`, with
+  LWJGL's stack allocation around it) and bound its vertex array again: 0.8% of the render thread in a profile of
+  2026-11-30. The program is now checked at the first bind after DH's before-pass event (`DhApiBeforeRenderPassEvent`,
+  DH 3.3) and trusted for the rest of the pass: inside one pass's buffer loop nothing switches programs (DH's own SSAO, fog
+  and generic-object programs run between passes, which is why a flag kept across passes once drew the water pass through
+  DH's fog program). A DH without the event checks every buffer as before; `-Dcolorful_lighting.dhBindEachBuffer=true`
+  forces that. Inside a pass the model offset DH sets per buffer goes through the plain uniform call on the bound program
+  instead of the program-targeted one, which looks the program up every time (1.4% to 2.5% of the render thread in the
+  pack harness's `perf_explore`). With GL 4.3 the vertex layout is set on the program's vertex array once and each LOD
+  buffer is bound with one `glBindVertexBuffer` instead of an array buffer bind and two or three attribute pointers
+  (0.5%; `-Dcolorful_lighting.dhAttribBinding=false` for the pointers).
+- The LOD colour volume no longer walks its dirty-section set when it is empty (a set that grew while land loaded keeps
+  its table, and walking it every frame was 0.15% of the render thread), and the LODs' night vibrancy is worked out once a
+  game tick instead of once a pass (the moon's phase goes through the sky mods: 0.1%).
+
 2026-11-28 (2.14.5)
 - A lamp on a Valkyrien Skies ship can have its way searched in the ship's own grid of blocks (off by default,
   `-Dcolorfullighting.shipGrid=true`; see the end for why). A provider may now say that a light sits on a moving structure

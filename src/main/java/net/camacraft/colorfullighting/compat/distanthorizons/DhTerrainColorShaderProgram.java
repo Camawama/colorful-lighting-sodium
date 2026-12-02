@@ -17,6 +17,7 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL41;
+import org.lwjgl.opengl.GL43;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -75,6 +76,13 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
      * entirely (they were ~5% of render-thread time in the 2026-08-06 profile at DH distances).
      */
     private boolean dsaUniforms;
+    /**
+     * GL 4.3's separate vertex formats (2.14.6): the attributes' layout is set on our vertex array once, and each LOD buffer
+     * is one {@code glBindVertexBuffer} instead of an array buffer bind and two or three attribute pointers (0.5% of the
+     * render thread in a profile of 2026-11-30). {@code -Dcolorful_lighting.dhAttribBinding=false} for the pointers.
+     */
+    private boolean attribBinding;
+    private static final boolean ATTRIB_BINDING = !"false".equalsIgnoreCase(System.getProperty("colorful_lighting.dhAttribBinding"));
 
     private int uCombinedMatrix;
     private int uModelOffset;
@@ -109,6 +117,31 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
 
     private final float[] matrixScratch = new float[16];
 
+    /**
+     * Our program and vertex array were bound by this pass's first {@link #bind()} (2.14.6). DH binds its own programs (SSAO,
+     * fog, its generic objects) between its passes without calling {@link #unbind()}, but inside one pass's buffer loop
+     * nothing else switches them: DH calls {@code bind()}, {@code setModelOffsetPos}, its before-buffer event,
+     * {@code bindVertexBuffer} and draws, and a listener that switched the program there would break DH's own program too.
+     * So the program is checked at the first {@code bind()} after DH's before-pass event (and after {@link #unbind()},
+     * {@link #fillUniformData}) and trusted for the rest of the pass: the GL_CURRENT_PROGRAM query and the vertex array bind
+     * per LOD buffer were 0.8% of the render thread in a profile of 2026-11-30 (DH at 128 chunks). Only while DH's
+     * before-pass event reaches us ({@link #passEvents}); otherwise, and with {@code -Dcolorful_lighting.dhBindEachBuffer=true},
+     * every buffer checks as before.
+     */
+    private volatile boolean boundThisPass;
+    private static volatile boolean passEvents;
+    private static final boolean BIND_EACH_BUFFER = Boolean.getBoolean("colorful_lighting.dhBindEachBuffer");
+
+    /** DH's before-pass event (DH 3.3's {@code DhApiBeforeRenderPassEvent}) reaches this program: a pass starts. */
+    void passStarted() {
+        boundThisPass = false;
+    }
+
+    /** Whether DH tells us of each pass (set once the before-pass listener is registered). */
+    static void setPassEvents(boolean on) {
+        passEvents = on;
+    }
+
     @Override
     public boolean overrideThisFrame() {
         return !failed && DhCompat.isOverrideEnabled() && ColoredLightEngine.isEnabled() && ensureInitialized();
@@ -133,6 +166,7 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
      * between.
      */
     private void useProgram() {
+        if (boundThisPass && passEvents && !BIND_EACH_BUFFER) return;
         if (GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM) != program) {
             GL20.glUseProgram(program);
         }
@@ -142,8 +176,10 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
     public void bind() {
         if (!ensureInitialized()) return;
         try {
+            if (boundThisPass && passEvents && !BIND_EACH_BUFFER) return;
             useProgram();
             GL30.glBindVertexArray(vao);
+            boundThisPass = true;
         } catch (Throwable t) {
             fail("bind", t);
         }
@@ -151,6 +187,7 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
 
     @Override
     public void unbind() {
+        boundThisPass = false;
         try {
             GL30.glBindVertexArray(0);
             GL20.glUseProgram(0);
@@ -163,6 +200,11 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
     public void bindVertexBuffer(int vbo) {
         if (!ensureInitialized()) return;
         try {
+            if (attribBinding) {
+                // the layout lives on our vertex array (init); only the buffer changes
+                GL43.glBindVertexBuffer(0, vbo, 0, VERTEX_STRIDE_BYTES);
+                return;
+            }
             // Pointer state is per-buffer in core GL, so respecify on every buffer like DH's
             // pre-GL43 path does. Our VAO is bound (bind() ran earlier in DH's draw loop).
             GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
@@ -182,8 +224,11 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
     public void setModelOffsetPos(DhApiVec3f modelPos) {
         if (!ensureInitialized()) return;
         try {
-            // Hottest override entry point: called once per LOD buffer.
-            uniform3f(uModelOffset, modelPos.x, modelPos.y, modelPos.z);
+            // Hottest override entry point: called once per LOD buffer, right after bind(). Within a pass our program is
+            // the bound one (2.14.6), so the plain uniform call does: the program-targeted one looks the program up again
+            // each time (1.4% to 2.5% of the render thread in the harness's perf_explore, 2026-11-29).
+            if (boundThisPass && passEvents && !BIND_EACH_BUFFER) GL20.glUniform3f(uModelOffset, modelPos.x, modelPos.y, modelPos.z);
+            else uniform3f(uModelOffset, modelPos.x, modelPos.y, modelPos.z);
         } catch (Throwable t) {
             fail("setModelOffsetPos", t);
         }
@@ -213,6 +258,8 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
 
     @Override
     public void fillUniformData(DhApiRenderParam param) {
+        // a pass's set-up: whatever DH ran since our last bind may hold the program now
+        boundThisPass = false;
         if (!ensureInitialized()) return;
         try {
             // Keep the colour volume fresh; internally throttled, usually a no-op.
@@ -293,17 +340,33 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
         }
     }
 
-    /** The in-world shaders' night vibrancy (SodiumShaderCompat), so LODs wash colours the same way. */
+    /** The level the cached value is for, by identity (no reference kept to a level that was left). */
+    private static int vibrancyLevel;
+    private static long vibrancyTick = Long.MIN_VALUE;
+    private static float vibrancyValue;
+
+    /**
+     * The in-world shaders' night vibrancy (SodiumShaderCompat), so LODs wash colours the same way. Worked out once a game
+     * tick (2.14.6): the moon's phase goes through the sky mods (VS Genesis, Space Events), 0.1% of the render thread when
+     * asked for every pass, and the stars' brightness moves too slowly to show a tick's difference.
+     */
     private static float nightVibrancy() {
         var level = Minecraft.getInstance().level;
         if (level == null) return 0.0f;
+        long tick = level.getGameTime();
+        int id = System.identityHashCode(level);
+        if (id == vibrancyLevel && tick == vibrancyTick) return vibrancyValue;
         float night = level.getStarBrightness(Minecraft.getInstance().getFrameTime());
         float vibrancy = night * net.camacraft.colorfullighting.common.Config.getMoonVibrancy(level.getMoonPhase());
-        return Math.max(0.0f, Math.min(1.0f, vibrancy));
+        vibrancyValue = Math.max(0.0f, Math.min(1.0f, vibrancy));
+        vibrancyLevel = id;
+        vibrancyTick = tick;
+        return vibrancyValue;
     }
 
     @Override
     public void free() {
+        boundThisPass = false;
         try {
             if (program != 0) GL20.glDeleteProgram(program);
             if (vao != 0) GL30.glDeleteVertexArrays(vao);
@@ -398,6 +461,18 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
         // the shader's tile path is gated off by uClTexturedLods anyway.
         if (DhCompatImpl.isTexturedLodContract()) {
             GL20.glEnableVertexAttribArray(2);
+        }
+        attribBinding = ATTRIB_BINDING && GL.getCapabilities().OpenGL43;
+        if (attribBinding) {
+            // the same layout as bindVertexBuffer's pointers, read from binding point 0
+            GL43.glVertexAttribIFormat(0, 4, GL11.GL_UNSIGNED_SHORT, 0);
+            GL43.glVertexAttribBinding(0, 0);
+            GL43.glVertexAttribFormat(1, 4, GL11.GL_UNSIGNED_BYTE, true, 8);
+            GL43.glVertexAttribBinding(1, 0);
+            if (DhCompatImpl.isTexturedLodContract()) {
+                GL43.glVertexAttribIFormat(2, 4, GL11.GL_UNSIGNED_BYTE, 12);
+                GL43.glVertexAttribBinding(2, 0);
+            }
         }
         GL30.glBindVertexArray(0);
     }

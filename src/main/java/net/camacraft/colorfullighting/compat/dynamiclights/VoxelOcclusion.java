@@ -380,7 +380,9 @@ public final class VoxelOcclusion {
             data[i] = data[i + 1] = data[i + 2] = 0;
             return;
         }
-        ColorRGB4 through = Config.getColoredLightTransmittance(accessor, pos, new BlockStateWrapper(state));
+        // a framed block (Framed Blocks) tints as the block in it, its camo
+        ColorRGB4 through = Config.getColoredLightTransmittance(accessor, pos,
+                net.camacraft.colorfullighting.compat.framedblocks.FramedCamo.filterState(level, pos, new BlockStateWrapper(state)));
         data[i] = (byte) (through.red4 * 17);
         data[i + 1] = (byte) (through.green4 * 17);
         data[i + 2] = (byte) (through.blue4 * 17);

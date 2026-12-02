@@ -72,8 +72,30 @@ final class DhCompatImpl {
                     major, DhCompat.SUPPORTED_API_MAJOR);
         }
         checkShaderContract();
+        listenForPasses();
         if (ColorfulLightingConfig.dhLodColor()) {
             setOverrideEnabled(true);
+        }
+    }
+
+    /**
+     * DH's before-pass event resets the override's "bound this pass" (2.14.6, {@link DhTerrainColorShaderProgram#passStarted}),
+     * so the program is checked once a pass instead of once a LOD buffer. A DH without the event checks every buffer.
+     */
+    private static void listenForPasses() {
+        try {
+            DhApiEventRegister.on(com.seibel.distanthorizons.api.methods.events.abstractEvents.DhApiBeforeRenderPassEvent.class,
+                    new com.seibel.distanthorizons.api.methods.events.abstractEvents.DhApiBeforeRenderPassEvent() {
+                        @Override
+                        public void beforeRender(DhApiEventParam<com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhApiRenderParam> event) {
+                            DhTerrainColorShaderProgram program = overrideProgram;
+                            if (program != null) program.passStarted();
+                        }
+                    });
+            DhTerrainColorShaderProgram.setPassEvents(true);
+        } catch (Throwable t) {
+            DhTerrainColorShaderProgram.setPassEvents(false);
+            ColorfulLighting.LOGGER.info("[DH override] no before-pass event in this Distant Horizons ({}); the program is checked for every LOD buffer", t.toString());
         }
     }
 

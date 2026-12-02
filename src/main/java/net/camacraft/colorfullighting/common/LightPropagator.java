@@ -1,5 +1,6 @@
 package net.camacraft.colorfullighting.common;
 
+import net.camacraft.colorfullighting.compat.framedblocks.FramedCamo;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.camacraft.colorfullighting.ColorfulLighting;
 import net.camacraft.colorfullighting.common.accessors.BlockStateAccessor;
@@ -890,11 +891,13 @@ public class LightPropagator implements Runnable {
         BlockState sourceBlockState = sourceStateExists ? sourceState.getBlockState() : null;
         boolean sourceOccludes = sourceStateExists && sourceBlockState.useShapeForLightOcclusion();
         boolean sourceDynamic = sourceStateExists && ShapeOcclusion.isDynamicShapeBlocker(sourceBlockState);
-        ColorRGB4 sourceBaseTransmittance = sourceStateExists ? Config.getColoredLightTransmittance(level, request.blockPos, sourceState) : ColorRGB4.WHITE;
+        // A framed block (Framed Blocks) filters as the block in it, its camo (FramedCamo): stained glass in a frame tints.
+        BlockStateAccessor sourceFilter = sourceStateExists ? FramedCamo.filterState(level.getLevel(), request.blockPos, sourceState) : null;
+        ColorRGB4 sourceBaseTransmittance = sourceStateExists ? Config.getColoredLightTransmittance(level, request.blockPos, sourceFilter) : ColorRGB4.WHITE;
         // Multiplicative filters (e.g. water) tint once on entry into each filtering block;
         // the exit face must not clamp or the tint would double-apply at every interior face.
         boolean sourceMultiplies = sourceStateExists && !sourceBaseTransmittance.equals(ColorRGB4.WHITE)
-                && Config.isMultiplyFilter(level, request.blockPos, sourceState);
+                && Config.isMultiplyFilter(level, request.blockPos, sourceFilter);
 
         for(var direction : Direction.values()) {
             BlockPos neighbourPos = request.blockPos.relative(direction);
@@ -907,11 +910,12 @@ public class LightPropagator implements Runnable {
 
             BlockState neighborBlockState = neighbourState.getBlockState();
             boolean neighbourDynamic = ShapeOcclusion.isDynamicShapeBlocker(neighborBlockState);
+            BlockStateAccessor neighbourFilter = FramedCamo.filterState(level.getLevel(), neighbourPos, neighbourState);
 
             // Override with custom absorption if it's defined.
             // Doors/trapdoors are handled by the panel logic below instead: their filter must
             // apply only across the panel face, not omnidirectionally.
-            int customAbsorption = neighbourDynamic ? -1 : Config.getLightAbsorption(level, neighbourPos, neighbourState);
+            int customAbsorption = neighbourDynamic ? -1 : Config.getLightAbsorption(level, neighbourPos, neighbourFilter);
 
             boolean geometryOccludes = false;
             if (sourceStateExists) {
@@ -941,12 +945,10 @@ public class LightPropagator implements Runnable {
             boolean sourcePanelBlocks = sourceDynamic && ShapeOcclusion.panelCoversFace(level.getLevel(), sourceBlockState, request.blockPos, direction);
             boolean neighbourPanelBlocks = neighbourDynamic && ShapeOcclusion.panelCoversFace(level.getLevel(), neighborBlockState, neighbourPos, direction.getOpposite());
             if (sourcePanelBlocks) {
-                int panelAbsorption = Config.getLightAbsorption(level, request.blockPos, sourceState);
-                lightBlocked = Math.max(lightBlocked, panelAbsorption >= 0 ? Math.max(1, panelAbsorption) : 15);
+                lightBlocked = Math.max(lightBlocked, panelBlock(level, request.blockPos, sourceBlockState, sourceFilter));
             }
             if (neighbourPanelBlocks) {
-                int panelAbsorption = Config.getLightAbsorption(level, neighbourPos, neighbourState);
-                lightBlocked = Math.max(lightBlocked, panelAbsorption >= 0 ? Math.max(1, panelAbsorption) : 15);
+                lightBlocked = Math.max(lightBlocked, panelBlock(level, neighbourPos, neighborBlockState, neighbourFilter));
             }
 
             // Calculate transmittance based on both source exit and destination entry.
@@ -957,18 +959,18 @@ public class LightPropagator implements Runnable {
             } else if (sourceMultiplies) {
                 exitTransmittance = ColorRGB4.WHITE; // tint was already applied entering this block
             } else if (!sourceBaseTransmittance.equals(ColorRGB4.WHITE)) {
-                exitTransmittance = Config.getColoredLightTransmittance(level, request.blockPos, sourceState, direction);
+                exitTransmittance = Config.getColoredLightTransmittance(level, request.blockPos, sourceFilter, direction);
             } else {
                 exitTransmittance = sourceBaseTransmittance;
             }
             ColorRGB4 entryTransmittance;
             if (neighbourDynamic) {
-                entryTransmittance = neighbourPanelBlocks ? Config.getColoredLightTransmittance(level, neighbourPos, neighbourState) : ColorRGB4.WHITE;
+                entryTransmittance = neighbourPanelBlocks ? Config.getColoredLightTransmittance(level, neighbourPos, neighbourFilter) : ColorRGB4.WHITE;
             } else {
-                entryTransmittance = Config.getColoredLightTransmittance(level, neighbourPos, neighbourState, direction.getOpposite());
+                entryTransmittance = Config.getColoredLightTransmittance(level, neighbourPos, neighbourFilter, direction.getOpposite());
             }
             boolean entryMultiplies = !neighbourDynamic && !entryTransmittance.equals(ColorRGB4.WHITE)
-                    && Config.isMultiplyFilter(level, neighbourPos, neighbourState);
+                    && Config.isMultiplyFilter(level, neighbourPos, neighbourFilter);
 
             ColorRGB4 coloredLightTransmittance = ColorRGB4.min(exitTransmittance, entryMultiplies ? ColorRGB4.WHITE : entryTransmittance);
 
@@ -987,6 +989,18 @@ public class LightPropagator implements Runnable {
             increaseRequests.add(new LightUpdateRequest(neighbourPos, neighbourLightColor, false));
         }
         return true;
+    }
+
+    /**
+     * How much a door's or trapdoor's panel stops light crossing it: its filter's absorption (its camo's for a framed one), else, for
+     * a framed panel holding a camo, the camo's own light blocking (glass passes, stone stops: {@link FramedCamo#panelLightBlock}),
+     * else opaque.
+     */
+    private static int panelBlock(LevelAccessor level, BlockPos pos, BlockState state, BlockStateAccessor filter) {
+        int absorption = Config.getLightAbsorption(level, pos, filter);
+        if (absorption >= 0) return Math.max(1, absorption);
+        int framed = FramedCamo.panelLightBlock(level.getLevel(), pos, state);
+        return framed >= 0 ? framed : 15;
     }
 
     private boolean propagateDarknessIncrease(ColoredLightEngine engine, Queue<LightUpdateRequest> increaseRequests, LightUpdateRequest request, LevelAccessor level) {
@@ -1049,12 +1063,12 @@ public class LightPropagator implements Runnable {
             // Door/trapdoor panels block darkness across their covered face the same way they
             // block light, using the same filter absorption so both stay consistent.
             if (sourceDynamic && ShapeOcclusion.panelCoversFace(level.getLevel(), sourceBlockState, request.blockPos, direction)) {
-                int panelAbsorption = Config.getLightAbsorption(level, request.blockPos, sourceState);
-                lightBlocked = Math.max(lightBlocked, panelAbsorption >= 0 ? Math.max(1, panelAbsorption) : 15);
+                lightBlocked = Math.max(lightBlocked, panelBlock(level, request.blockPos, sourceBlockState,
+                        FramedCamo.filterState(level.getLevel(), request.blockPos, sourceState)));
             }
             if (neighbourDynamic && ShapeOcclusion.panelCoversFace(level.getLevel(), neighborBlockState, neighbourPos, direction.getOpposite())) {
-                int panelAbsorption = Config.getLightAbsorption(level, neighbourPos, neighbourState);
-                lightBlocked = Math.max(lightBlocked, panelAbsorption >= 0 ? Math.max(1, panelAbsorption) : 15);
+                lightBlocked = Math.max(lightBlocked, panelBlock(level, neighbourPos, neighborBlockState,
+                        FramedCamo.filterState(level.getLevel(), neighbourPos, neighbourState)));
             }
 
             ColorRGB4 attenuated = attenuateLight(request.lightColor, lightBlocked);

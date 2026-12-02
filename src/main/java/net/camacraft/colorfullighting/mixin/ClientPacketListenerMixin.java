@@ -34,6 +34,13 @@ public class ClientPacketListenerMixin {
     private void colorfullighting$handleBlockEntityData(ClientboundBlockEntityDataPacket packet, CallbackInfo ci) {
         if (!ColoredLightEngine.isEnabled()) return;
 	    ((LevelAttachments) level).colorfullighting$getNbtCache().onBlockEntityDataChanged(packet.getPos());
+        // A framed block's camo (Framed Blocks) arrives as block entity data and changes how it passes and tints light without a
+        // block change or a vanilla light check: relight it (FramedCamo).
+        if (net.camacraft.colorfullighting.compat.framedblocks.FramedCamo.isFramed(level.getBlockState(packet.getPos()))) {
+            ColoredLightEngine engine = ((LevelAttachments) level).colorfullighting$getEngine();
+            if (engine != null) engine.onBlockLightPropertiesChanged(packet.getPos());
+            net.camacraft.colorfullighting.compat.dynamiclights.VoxelOcclusion.blockChanged(packet.getPos().getX(), packet.getPos().getY(), packet.getPos().getZ());
+        }
     }
 
     /**
