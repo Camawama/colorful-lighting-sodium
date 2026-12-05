@@ -175,6 +175,10 @@ public class ColorfulLightingMixinPlugin implements IMixinConfigPlugin {
             // Ensure Iris or Oculus is installed
             return hasClass("net.irisshaders.iris.Iris");
         }
+        if (mixinClassName.contains(".sodium06.")) {
+            // Sodium 0.6+ / 0.8+ on MC 1.21.1+ (net.caffeinemc.mods.sodium)
+            return hasClass("net.caffeinemc.mods.sodium.client.SodiumClientMod");
+        }
         if (mixinClassName.contains(".sodium.emberbium.")) {
             // Emberbium (a fork of Embeddium that keeps its mod id and classes) draws fading-in sections with a program of
             // its own (2.14.1): told apart by the method that binds it, which Embeddium doesn't have

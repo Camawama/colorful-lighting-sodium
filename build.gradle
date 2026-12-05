@@ -33,6 +33,9 @@ neoForge {
             gameDirectory = project.file('test-environments/neoforge-1.21.1/game')
             systemProperty 'neoforge.enabledGameTestNamespaces', mod_id
             programArguments.addAll('--username', 'Dev')
+            if (project.hasProperty('quickPlayWorld')) {
+                programArguments.addAll('--quickPlaySingleplayer', project.property('quickPlayWorld').toString())
+            }
             jvmArguments.addAll('-Xms2G', '-Xmx4G')
         }
 
@@ -70,7 +73,6 @@ sourceSets.main {
         exclude 'net/camacraft/colorfullighting/compat/oculus/cmd/PackArgumentType.java'
         exclude 'net/camacraft/colorfullighting/compat/oculus/specific/**'
         exclude 'net/camacraft/colorfullighting/compat/sodium/EmberbiumFadeInProgram.java'
-        exclude 'net/camacraft/colorfullighting/compat/sodium/SodiumAoFaceDataExtension.java'
         exclude 'net/camacraft/colorfullighting/compat/valkyrienskies/VsCompatImpl.java'
         exclude 'net/camacraft/colorfullighting/compat/xaero/worldmap/WorldMapColors.java'
         exclude 'net/camacraft/colorfullighting/compat/xaero/worldmap/WorldMapColorTextures.java'
@@ -81,7 +83,8 @@ sourceSets.main {
         exclude 'net/camacraft/colorfullighting/mixin/compat/hbm/**'
         exclude 'net/camacraft/colorfullighting/mixin/compat/iris/**'
         exclude 'net/camacraft/colorfullighting/mixin/compat/nvidium/**'
-        exclude { it.path.startsWith('net/camacraft/colorfullighting/mixin/compat/sodium/') && !it.path.endsWith('SodiumWorldRendererAccessor.java') }
+        // Exclude legacy 1.20.1 Embeddium/Emberbium/Sodium 0.5 mixins; Phase 2 uses mixin/compat/sodium06/
+        exclude 'net/camacraft/colorfullighting/mixin/compat/sodium/**'
         exclude 'net/camacraft/colorfullighting/mixin/compat/xaero/**'
     }
 }
@@ -100,9 +103,70 @@ repositories {
     }
 }
 
+// Sodium 0.8.x on NeoForge 1.21.1 ships as a bootstrap/service jar with the actual mod classes
+// nested inside META-INF/jarjar/net.caffeinemc.sodium-neoforge-*-mod.jar. Extract the inner mod
+// jar once for compileOnly; at runtime (-PwithSodium=true) NeoForge loads the full wrapper jar.
+configurations {
+    sodiumBootstrap {
+        transitive = false
+    }
+}
+
+def withSodium = project.hasProperty('withSodium') && project.property('withSodium').toString().toBoolean()
+def sodiumExtractedModJar = layout.buildDirectory.file('extracted-deps/sodium-neoforge-0.8.13+mc1.21.1-mod.jar')
+
+def extractSodiumModJar = tasks.register('extractSodiumModJar') {
+    inputs.files(configurations.sodiumBootstrap)
+    outputs.file(sodiumExtractedModJar)
+    doLast {
+        def wrapperJar = configurations.sodiumBootstrap.singleFile
+        def outFile = sodiumExtractedModJar.get().asFile
+        outFile.parentFile.mkdirs()
+        new java.util.zip.ZipFile(wrapperJar).withCloseable { zf ->
+            def entry = zf.entries().toList().find { it.name.startsWith('META-INF/jarjar/') && it.name.endsWith('-mod.jar') }
+            if (entry == null) {
+                // Plain non-wrapper jar (e.g. Sodium 0.6.x): copy directly
+                outFile.bytes = wrapperJar.bytes
+            } else {
+                zf.getInputStream(entry).withCloseable { is ->
+                    outFile.bytes = is.readAllBytes()
+                }
+            }
+        }
+    }
+}
+
+def sodiumTestModsDir = project.file('test-environments/neoforge-1.21.1/game/mods')
+def syncSodiumTestMod = tasks.register('syncSodiumTestMod') {
+    inputs.files(configurations.sodiumBootstrap)
+    inputs.property('withSodium', withSodium)
+    doLast {
+        sodiumTestModsDir.mkdirs()
+        // Remove any previously staged Sodium jar first so vanilla runs stay clean
+        sodiumTestModsDir.listFiles()?.each { f ->
+            if (f.name.startsWith('sodium-') && f.name.endsWith('.jar')) {
+                f.delete()
+            }
+        }
+        if (withSodium) {
+            def wrapperJar = configurations.sodiumBootstrap.singleFile
+            new File(sodiumTestModsDir, wrapperJar.name).bytes = wrapperJar.bytes
+        }
+    }
+}
+
+tasks.named('compileJava').configure {
+    dependsOn extractSodiumModJar
+}
+
+tasks.matching { it.name == 'runClient' }.configureEach {
+    dependsOn syncSodiumTestMod
+}
+
 dependencies {
     // NeoForge 1.21.1 bundles Mixin and MixinExtras natively.
-    // Phase 2 will add Sodium 0.6+ here; Phase 3 will add Sable / Create Aeronautics.
+    sodiumBootstrap 'maven.modrinth:sodium:mc1.21.1-0.8.13-neoforge'
+    compileOnly files(sodiumExtractedModJar) { builtBy extractSodiumModJar }
 }
 
 tasks.named('processResources', ProcessResources).configure {

@@ -9,8 +9,8 @@ import net.camacraft.colorfullighting.common.accessors.mixin.LevelAttachments;
 import net.camacraft.colorfullighting.common.api.ApiProviderRegistry;
 import net.camacraft.colorfullighting.common.util.ColorRGB4;
 import net.camacraft.colorfullighting.compat.sodium.SodiumCompat;
+import net.camacraft.colorfullighting.compat.sodium.SodiumWorldRebuild;
 import net.camacraft.colorfullighting.compat.valkyrienskies.VsCompat;
-import net.camacraft.colorfullighting.mixin.compat.sodium.SodiumWorldRendererAccessor;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
@@ -1110,7 +1110,6 @@ public final class DynamicLightsCompat {
         LevelAccessor level = ((LevelAttachments) clientLevel).colorfullighting$getAccessor();
         // The accessor above reaches the right renderer for any level; the Sodium fast path only
         // knows the CURRENT dimension's renderer, so gate it (same rule as engine.onLightUpdate).
-        var renderer = Minecraft.getInstance().levelRenderer;
         boolean sodiumFastPath = SodiumCompat.isSodiumLoaded() && Minecraft.getInstance().level == clientLevel;
         int minSectionY = level.getMinSectionY();
         int maxSectionY = level.getMaxSectionY();
@@ -1120,8 +1119,8 @@ public final class DynamicLightsCompat {
             SectionPos pos = SectionPos.of(key);
             if (pos.y() < minSectionY || pos.y() > maxSectionY) continue;
             level.setSectionDirty(pos.x(), pos.y(), pos.z());
-            if (sodiumFastPath && renderer instanceof SodiumWorldRendererAccessor sodiumRenderer) {
-                sodiumRenderer.scheduleRebuild(pos.x(), pos.y(), pos.z(), false);
+            if (sodiumFastPath) {
+                SodiumWorldRebuild.scheduleRebuild(pos.x(), pos.y(), pos.z(), false);
             }
             // Flywheel's coloured light buffer for the section is collected again too (block entities and contraptions there)
             if (flywheel != null) {

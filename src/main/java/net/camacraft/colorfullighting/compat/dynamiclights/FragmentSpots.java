@@ -35,6 +35,11 @@ public final class FragmentSpots {
         return ENABLED && patched;
     }
 
+    /** Records whether the active Sodium terrain fragment shader was wrapped for fragment spot lights. */
+    public static void markPatched(boolean value) {
+        patched = value;
+    }
+
     /** A shader source as Embeddium loaded it; the terrain fragment shader comes back wrapped, anything else as it is. */
     public static String patch(ResourceLocation id, String source) {
         if (!ENABLED || source == null || id == null) return source;

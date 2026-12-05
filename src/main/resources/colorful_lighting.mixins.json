@@ -33,7 +33,16 @@
     "compat.vanilla.FlameParticleLightMixin",
     "compat.vanilla.GlowParticleLightMixin",
     "compat.vanilla.LavaParticleLightMixin",
-    "compat.vanilla.RenderChunkRegionMixin"
+    "compat.vanilla.RenderChunkRegionMixin",
+    "compat.sodium06.LevelSliceMixin",
+    "compat.sodium06.SodiumLightDataAccessMixin",
+    "compat.sodium06.SodiumColorHelperMixin",
+    "compat.sodium06.SodiumCompactChunkVertexMixin",
+    "compat.sodium06.SodiumAoFaceDataMixin",
+    "compat.sodium06.SodiumFlatLightPipelineMixin",
+    "compat.sodium06.SodiumSmoothLightPipelineMixin",
+    "compat.sodium06.ShaderLoaderMixin",
+    "compat.sodium06.DefaultShaderInterfaceMixin"
   ],
   "injectors": {
     "defaultRequire": 1

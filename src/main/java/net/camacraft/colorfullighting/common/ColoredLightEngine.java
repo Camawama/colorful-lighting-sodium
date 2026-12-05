@@ -14,8 +14,8 @@ import net.camacraft.colorfullighting.compat.dynamiclights.DynamicLightsCompat;
 import net.camacraft.colorfullighting.compat.flywheel.FlywheelCompat;
 import net.camacraft.colorfullighting.compat.oculus.OculusCompat;
 import net.camacraft.colorfullighting.compat.sodium.SodiumCompat;
+import net.camacraft.colorfullighting.compat.sodium.SodiumWorldRebuild;
 import net.camacraft.colorfullighting.compat.xaero.XaeroChunkRefresh;
-import net.camacraft.colorfullighting.mixin.compat.sodium.SodiumWorldRendererAccessor;
 import net.camacraft.colorfullighting.resourcemanager.InternalPackRegistration;
 import net.camacraft.colorfullighting.compat.distanthorizons.DhColorCache;
 import net.minecraft.client.Minecraft;
@@ -856,11 +856,7 @@ public class ColoredLightEngine {
         // The accessor is the current dimension's renderer, so it only applies when this engine's
         // level IS the current one — a remote level (Immersive Portals) must not schedule its
         // sections there; its own renderer is reached through level.setSectionDirty below.
-        SodiumWorldRendererAccessor sodiumRenderer = null;
-        if (SodiumCompat.isSodiumLoaded() && Minecraft.getInstance().level == level.getLevel()
-                && Minecraft.getInstance().levelRenderer instanceof SodiumWorldRendererAccessor accessor) {
-            sodiumRenderer = accessor;
-        }
+        boolean sodiumRebuild = SodiumCompat.isSodiumLoaded() && Minecraft.getInstance().level == level.getLevel();
         boolean flywheelTracking = FlywheelCompat.isAvailable();
 
         for (long dirtySection : sectionsToUpdate) {
@@ -869,9 +865,9 @@ public class ColoredLightEngine {
             int sectionZ = SectionPos.z(dirtySection);
             level.setSectionDirty(sectionX, sectionY, sectionZ);
 
-            // Force Sodium rebuild if present
-            if (sodiumRenderer != null) {
-                sodiumRenderer.scheduleRebuild(sectionX, sectionY, sectionZ, true);
+            // Force immediate Sodium rebuild if present
+            if (sodiumRebuild) {
+                SodiumWorldRebuild.scheduleRebuild(sectionX, sectionY, sectionZ, true);
             }
 
             if (flywheelTracking) {
