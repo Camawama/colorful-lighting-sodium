@@ -1,5 +1,6 @@
 package net.camacraft.colorfullighting.mixin;
 
+import net.minecraft.core.Holder;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.level.block.entity.BeaconBlockEntity;
 import org.spongepowered.asm.mixin.Mixin;
@@ -12,8 +13,8 @@ import org.spongepowered.asm.mixin.gen.Accessor;
 @Mixin(BeaconBlockEntity.class)
 public interface BeaconBlockEntityAccessor {
     @Accessor("primaryPower")
-    void colorfullighting$setPrimaryPower(MobEffect effect);
+    void colorfullighting$setPrimaryPower(Holder<MobEffect> effect);
 
     @Accessor("secondaryPower")
-    void colorfullighting$setSecondaryPower(MobEffect effect);
+    void colorfullighting$setSecondaryPower(Holder<MobEffect> effect);
 }

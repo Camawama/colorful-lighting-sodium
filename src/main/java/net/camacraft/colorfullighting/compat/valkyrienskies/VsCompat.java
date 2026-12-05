@@ -34,14 +34,12 @@ public final class VsCompat {
     /** How far outside a ship's shipyard block bounds a position still counts as that shipyard. */
     private static final double SHIPYARD_MARGIN = 8.0;
 
-	private final VsCompatImpl impl;
-	
+    // TODO(1.21.1): VsCompatImpl is excluded in Phase 1; re-enable once VS2 / Sable physics compat is ported.
     public VsCompat() {
-		impl = new VsCompatImpl(this);
     }
 
     public static void init() {
-        available = true;
+        available = false;
     }
 
     public static boolean isAvailable() {
@@ -50,15 +48,7 @@ public final class VsCompat {
 	
 	/** Called once per client tick from ClientEventListener; no-op when VS is absent. */
     public void clientTick(Level level) {
-        if (!available) return;
-        try {
-            impl.tick(level);
-        } catch (Throwable t) {
-            available = false;
-            snapshot = new ShipSnapshot[0];
-            mirrors = new ShipMirror[0];
-            ColorfulLighting.LOGGER.error("Valkyrien Skies compat failed and has been disabled for this session", t);
-        }
+        // No-op in Phase 1 until physics-mod compat (Sable / VS2) is wired in Phase 3.
     }
 
     /**
@@ -238,7 +228,8 @@ public final class VsCompat {
 		VsCompat compat = attachments.colorfullighting$getVSCompat();
 		if (compat == null) return null;
 		try {
-			return compat.impl.renderWorldToShip(level, shipId);
+        // TODO(1.21.1): re-enable when VS2 / Sable physics compat is ported
+        return null;
 		} catch (RuntimeException | LinkageError e) {
 			return null;
 		}

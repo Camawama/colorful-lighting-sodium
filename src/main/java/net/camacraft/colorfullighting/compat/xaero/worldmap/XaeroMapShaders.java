@@ -2,7 +2,7 @@ package net.camacraft.colorfullighting.compat.xaero.worldmap;
 
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.server.packs.resources.ResourceProvider;
-import net.minecraftforge.fml.ModList;
+import net.neoforged.fml.ModList;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;

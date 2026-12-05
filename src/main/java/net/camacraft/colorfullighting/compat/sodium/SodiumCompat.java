@@ -1,6 +1,6 @@
 package net.camacraft.colorfullighting.compat.sodium;
 
-import net.minecraftforge.fml.ModList;
+import net.neoforged.fml.ModList;
 
 public class SodiumCompat {
     public static boolean isSodiumLoaded() {

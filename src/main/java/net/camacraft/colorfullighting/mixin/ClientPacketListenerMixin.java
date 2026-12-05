@@ -1,14 +1,10 @@
 package net.camacraft.colorfullighting.mixin;
 
-import net.camacraft.colorfullighting.common.BeaconEffectSync;
 import net.camacraft.colorfullighting.common.ColoredLightEngine;
 import net.camacraft.colorfullighting.common.accessors.mixin.LevelAttachments;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
-import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
-import net.minecraft.network.protocol.game.ServerboundSetBeaconPacket;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
@@ -41,17 +37,5 @@ public class ClientPacketListenerMixin {
             if (engine != null) engine.onBlockLightPropertiesChanged(packet.getPos());
             net.camacraft.colorfullighting.compat.dynamiclights.VoxelOcclusion.blockChanged(packet.getPos().getX(), packet.getPos().getY(), packet.getPos().getZ());
         }
-    }
-
-    /**
-     * A beacon's effect is never sent back to us (see BeaconEffectSync), but we know what we asked
-     * for, so apply it to the client's own block entity as the request goes out.
-     */
-    @Inject(method = "send(Lnet/minecraft/network/protocol/Packet;)V", at = @At("HEAD"))
-    private void colorfullighting$send(Packet<?> packet, CallbackInfo ci) {
-        if (!(packet instanceof ServerboundSetBeaconPacket beaconPacket)) return;
-        if (!ColoredLightEngine.isEnabled()) return;
-        Minecraft mc = Minecraft.getInstance();
-        BeaconEffectSync.onSetBeaconEffects(level, mc.player, beaconPacket.getPrimary(), beaconPacket.getSecondary());
     }
 }

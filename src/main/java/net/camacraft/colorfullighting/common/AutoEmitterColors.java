@@ -15,8 +15,9 @@ import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
-import net.minecraftforge.client.extensions.common.IClientFluidTypeExtensions;
-import net.minecraftforge.client.model.data.ModelData;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.neoforged.neoforge.client.extensions.common.IClientFluidTypeExtensions;
+import net.neoforged.neoforge.client.model.data.ModelData;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.concurrent.ConcurrentHashMap;
@@ -72,7 +73,7 @@ public final class AutoEmitterColors {
     public static String describe(String namespace) {
         StringBuilder out = new StringBuilder();
         int blocks = 0;
-        for (var entry : net.minecraftforge.registries.ForgeRegistries.BLOCKS.getEntries()) {
+        for (var entry : BuiltInRegistries.BLOCK.entrySet()) {
             ResourceLocation id = entry.getKey().location();
             if (!id.getNamespace().equals(namespace)) continue;
             java.util.Map<String, Integer> colors = new java.util.LinkedHashMap<>();

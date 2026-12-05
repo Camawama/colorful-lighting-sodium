@@ -202,7 +202,9 @@ public final class BlockEntityNbtCache {
     @Nullable
     private static CompoundTag snapshot(BlockEntity blockEntity) {
         try {
-            return blockEntity.saveWithoutMetadata();
+            Level level = blockEntity.getLevel();
+            if (level == null) return null;
+            return blockEntity.saveWithoutMetadata(level.registryAccess());
         }
         catch (Throwable e) {
             if (!loggedSaveFailure) {

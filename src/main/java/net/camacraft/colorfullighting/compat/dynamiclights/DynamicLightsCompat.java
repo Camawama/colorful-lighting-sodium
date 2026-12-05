@@ -26,8 +26,8 @@ import net.minecraft.world.level.block.Blocks;
 import net.camacraft.colorfullighting.common.config.VariantList;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.level.block.entity.BlockEntity;
-import net.minecraftforge.fml.ModList;
-import net.minecraftforge.registries.ForgeRegistries;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.neoforged.fml.ModList;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -460,7 +460,7 @@ public final class DynamicLightsCompat {
     public static void init() {
         Set<Block> resolved = Collections.newSetFromMap(new java.util.IdentityHashMap<>());
         for (ResourceLocation id : DYNAMIC_LIGHT_BLOCK_IDS) {
-            Block block = ForgeRegistries.BLOCKS.getValue(id);
+            Block block = BuiltInRegistries.BLOCK.get(id);
             if (block != null && block != Blocks.AIR) resolved.add(block);
         }
         dynamicLightBlocks = resolved;
@@ -1514,7 +1514,7 @@ public final class DynamicLightsCompat {
     /** The entity's own light color (entities.json, then API providers), whatever it holds; null when neither has one. */
     @Nullable
     private ColorRGB4 resolveOwnEntityColor(Entity entity) {
-        ResourceLocation entityId = ForgeRegistries.ENTITY_TYPES.getKey(entity.getType());
+        ResourceLocation entityId = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
         if (entityId != null) {
             VariantList<Config.ColorEmitter> config = Config.getEntityEmitterConfig(entityId);
             if (config != null) {
@@ -1553,7 +1553,7 @@ public final class DynamicLightsCompat {
     /** Whether the light tables name this item itself (items.json), which gives it a light whatever its block does. */
     public static boolean itemNamedAsLight(ItemStack stack) {
         if (stack.isEmpty()) return false;
-        ResourceLocation itemId = ForgeRegistries.ITEMS.getKey(stack.getItem());
+        ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
         VariantList<Config.ColorEmitter> itemConfig = itemId == null ? null : Config.getItemEmitterConfig(itemId);
         return itemConfig != null && itemConfig.resolve(null, stackNbt(itemConfig, stack)) != null;
     }
@@ -1587,10 +1587,18 @@ public final class DynamicLightsCompat {
         return color == null ? -1 : (color.red4 * 17) << 16 | (color.green4 * 17) << 8 | color.blue4 * 17;
     }
 
-    /** Item NBT is already a live tag on the stack, so there is nothing to serialize or cache. */
+    /** Serializes the stack's components tag when an item rule inspects NBT (1.21+ DataComponents). */
     @Nullable
     private static CompoundTag stackNbt(VariantList<Config.ColorEmitter> config, ItemStack stack) {
-        return config.needsNbt() ? stack.getTag() : null;
+        if (!config.needsNbt() || stack.isComponentsPatchEmpty()) return null;
+        var level = Minecraft.getInstance().level;
+        if (level == null) return null;
+        try {
+            var saved = stack.saveOptional(level.registryAccess());
+            return saved instanceof CompoundTag tag ? tag.getCompound("components") : null;
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     /**
@@ -1617,7 +1625,7 @@ public final class DynamicLightsCompat {
     @Nullable
     private static ColorRGB4 resolveStackColor(ItemStack stack) {
         if (stack.isEmpty()) return null;
-        ResourceLocation itemId = ForgeRegistries.ITEMS.getKey(stack.getItem());
+        ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
         if (itemId == null) return null;
 
         VariantList<Config.ColorEmitter> itemConfig = Config.getItemEmitterConfig(itemId);
@@ -1632,7 +1640,7 @@ public final class DynamicLightsCompat {
         VariantList<Config.ColorEmitter> blockConfig = Config.getBlockEmitterConfig(itemId);
         if (blockConfig != null && blockConfig.getDefault() != null) {
             Config.ColorEmitter emitter = blockConfig.getDefault();
-            Block block = emitter.autoColor() ? ForgeRegistries.BLOCKS.getValue(itemId) : null;
+            Block block = emitter.autoColor() ? BuiltInRegistries.BLOCK.get(itemId) : null;
             return block != null && block != Blocks.AIR ? Config.getLightColor(block.defaultBlockState()) : emitter.color();
         }
 
@@ -1646,7 +1654,7 @@ public final class DynamicLightsCompat {
 
     private static int getStackLuminance(ItemStack stack) {
         if (stack.isEmpty()) return 0;
-        ResourceLocation itemId = ForgeRegistries.ITEMS.getKey(stack.getItem());
+        ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
 
         // an items.json brightness overrides everything, so a held item can differ from its block
         // (e.g. glowstone block stays 15 while the held glowstone item is configured to 2)

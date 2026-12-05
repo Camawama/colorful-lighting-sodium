@@ -18,7 +18,7 @@ public class SodiumShaderCompat {
 	    if (level != null) {
 	        // getStarBrightness is 1.0 at midnight, 0.0 at noon.
 	        // This directly serves as our "night factor".
-	        float nightFactor = level.getStarBrightness(Minecraft.getInstance().getFrameTime());
+	        float nightFactor = level.getStarBrightness(Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false));
 	
 	        int phase = level.getMoonPhase();
 	        float moonVibrancy = Config.getMoonVibrancy(phase);

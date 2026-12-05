@@ -23,7 +23,7 @@ import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
-import net.minecraft.server.level.ChunkMap;
+import net.minecraft.server.level.ChunkTrackingView;
 import net.minecraft.server.packs.repository.PackRepository;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
@@ -287,7 +287,7 @@ public class ColoredLightEngine {
 		if (FlywheelCompat.isAvailable()) {
 			FlywheelCompat compat = ((LevelAttachments) level).colorfullighting$getFlywheelCompat();
 			if (compat != null)
-				compat.getStorage().delete();
+				compat.deleteStorage();
 		}
 	}
 	
@@ -522,7 +522,7 @@ public class ColoredLightEngine {
     private static boolean canEverPropagate(int centerX, int centerZ, int viewDistance, int x, int z) {
         for (int dx = -1; dx <= 1; ++dx) {
             for (int dz = -1; dz <= 1; ++dz) {
-                if (!ChunkMap.isChunkInRange(x + dx, z + dz, centerX, centerZ, viewDistance)) return false;
+                if (!ChunkTrackingView.isInViewDistance(centerX, centerZ, viewDistance, x + dx, z + dz)) return false;
             }
         }
         return true;
@@ -1022,7 +1022,7 @@ public class ColoredLightEngine {
 		if (FlywheelCompat.isAvailable()) {
 			FlywheelCompat compat = ((LevelAttachments) level).colorfullighting$getFlywheelCompat();
 			if (compat != null)
-				compat.getStorage().recollectAllTracked();
+				compat.recollectAllTracked();
 		}
 	}
 	

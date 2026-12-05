@@ -5,17 +5,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Optional;
-import java.util.OptionalInt;
 import java.util.zip.ZipFile;
 
-import net.camacraft.colorfullighting.common.accessors.mixin.iris.CustomShaderProperties;
-import net.camacraft.colorfullighting.mixin.compat.iris.ShaderPackAccessor;
-import net.irisshaders.iris.Iris;
-import net.irisshaders.iris.shaderpack.ShaderPack;
-import net.irisshaders.iris.shaderpack.properties.ShaderProperties;
-import net.minecraftforge.fml.ModList;
-import net.minecraftforge.fml.loading.FMLPaths;
+import net.neoforged.fml.ModList;
+import net.neoforged.fml.loading.FMLPaths;
 
 public class OculusCompat {
 	private static Object irisApiInstance;
@@ -46,7 +39,7 @@ public class OculusCompat {
 	}
 	
 	public static boolean isOculusLoaded() {
-		return ModList.get().isLoaded("oculus");
+		return ModList.get().isLoaded("oculus") || ModList.get().isLoaded("iris");
 	}
 	
 	public static boolean isShaderPackInUse() {
@@ -87,14 +80,7 @@ public class OculusCompat {
 	 * the packed colored-lightmap format and the engine can stay enabled while it is active.
 	 */
 	public static boolean isShaderPackPatched(String packName) {
-		Optional<ShaderPack> pack = Iris.getCurrentPack();
-		
-		if (pack.isPresent()) {
-			ShaderProperties properties = ((ShaderPackAccessor) pack.get()).getShaderProperties();
-			OptionalInt status = ((CustomShaderProperties) properties).colorfullighting$getCompatStatus();
-			return status.orElse(1) != 0;
-		}
-		
+		// TODO(1.21.1): restore Iris ShaderProperties compat-status mixin check when Iris 1.21.1 compat is re-enabled
 		return isShaderLegacyPatched(packName);
 	}
 	
@@ -129,8 +115,9 @@ public class OculusCompat {
 	
 	public static void reloadPack() {
 		try {
-			if (isShaderPackInUse())
-				Iris.reload();
+			if (isShaderPackInUse()) {
+				Class.forName("net.irisshaders.iris.Iris").getMethod("reload").invoke(null);
+			}
 		} catch (Throwable ignored) {
 		}
 	}

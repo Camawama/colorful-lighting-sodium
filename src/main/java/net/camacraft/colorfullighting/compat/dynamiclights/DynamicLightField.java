@@ -983,7 +983,7 @@ public final class DynamicLightField {
                         if ((sx >> 4) != shipChunkX || (sz >> 4) != shipChunkZ) {
                             shipChunkX = sx >> 4;
                             shipChunkZ = sz >> 4;
-                            net.minecraft.world.level.chunk.ChunkAccess c = level.getChunk(shipChunkX, shipChunkZ, net.minecraft.world.level.chunk.ChunkStatus.FULL, false);
+                            net.minecraft.world.level.chunk.ChunkAccess c = level.getChunk(shipChunkX, shipChunkZ, net.minecraft.world.level.chunk.status.ChunkStatus.FULL, false);
                             shipChunk = c instanceof net.minecraft.world.level.chunk.LevelChunk lc ? lc : null;
                         }
                         if (shipChunk != null) {
@@ -1005,7 +1005,7 @@ public final class DynamicLightField {
                             if ((wx >> 4) != worldChunkX || (wz >> 4) != worldChunkZ) {
                                 worldChunkX = wx >> 4;
                                 worldChunkZ = wz >> 4;
-                                net.minecraft.world.level.chunk.ChunkAccess c = level.getChunk(worldChunkX, worldChunkZ, net.minecraft.world.level.chunk.ChunkStatus.FULL, false);
+                                net.minecraft.world.level.chunk.ChunkAccess c = level.getChunk(worldChunkX, worldChunkZ, net.minecraft.world.level.chunk.status.ChunkStatus.FULL, false);
                                 worldChunk = c instanceof net.minecraft.world.level.chunk.LevelChunk lc ? lc : null;
                             }
                             if (worldChunk != null) {

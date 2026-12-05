@@ -13,7 +13,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
-import net.minecraft.world.level.chunk.ChunkStatus;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.phys.Vec3;
@@ -177,9 +177,10 @@ public final class EmitterVolume {
                 boolean lamp = level >= 14 && state.isSolidRender(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
                 value = (short) ((color.red4 & 15) << 12 | (color.green4 & 15) << 8 | (color.blue4 & 15) << 4 | (lamp ? 8 : 0)
                         | Math.max(1, Math.min(7, (level + 1) >> 1)));
-            } else if (state.getBlock() instanceof net.minecraft.world.level.block.AbstractGlassBlock
+            } else if (state.getBlock() instanceof net.minecraft.world.level.block.TransparentBlock
                     || state.getBlock() instanceof net.minecraft.world.level.block.IronBarsBlock
-                    || state.is(net.minecraftforge.common.Tags.Blocks.GLASS) || state.is(net.minecraftforge.common.Tags.Blocks.GLASS_PANES)) {
+                    || state.is(net.neoforged.neoforge.common.Tags.Blocks.GLASS_BLOCKS)
+                    || state.is(net.neoforged.neoforge.common.Tags.Blocks.GLASS_PANES)) {
                 value = GLASS;
             }
         } catch (RuntimeException e) {

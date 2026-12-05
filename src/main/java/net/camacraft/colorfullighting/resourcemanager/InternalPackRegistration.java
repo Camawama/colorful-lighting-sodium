@@ -2,25 +2,25 @@ package net.camacraft.colorfullighting.resourcemanager;
 
 import com.mojang.datafixers.util.Pair;
 import net.camacraft.colorfullighting.ColorfulLighting;
-import net.camacraft.colorfullighting.compat.hbm.HbmCompat;
-import net.minecraft.SharedConstants;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.PackLocationInfo;
+import net.minecraft.server.packs.PackResources;
+import net.minecraft.server.packs.PackSelectionConfig;
 import net.minecraft.server.packs.PathPackResources;
 import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.repository.Pack;
 import net.minecraft.server.packs.repository.PackRepository;
 import net.minecraft.server.packs.repository.PackSource;
-import net.minecraft.world.flag.FeatureFlagSet;
-import net.minecraftforge.event.AddPackFindersEvent;
-import net.minecraftforge.eventbus.api.EventPriority;
-import net.minecraftforge.eventbus.api.IEventBus;
-import net.minecraftforge.fml.ModList;
-import net.minecraftforge.fml.loading.FMLLoader;
-import net.minecraftforge.forgespi.language.IModFileInfo;
-import net.minecraftforge.forgespi.language.IModInfo;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModList;
+import net.neoforged.fml.loading.FMLLoader;
+import net.neoforged.neoforge.event.AddPackFindersEvent;
+import net.neoforged.neoforgespi.language.IModFileInfo;
+import net.neoforged.neoforgespi.language.IModInfo;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -45,20 +45,7 @@ public class InternalPackRegistration {
 				Component.literal("Colorful Lighting Core Shaders"),
 				false
 		));
-		if (ModList.get().isLoaded("hbm_m")) {
-			if (hbmShadersMatchReference()) {
-				registerPacks.add(makePack(
-						ResourceLocation.parse("colorful_lighting:colorful_lighting_hbm_shaders"),
-						Component.literal("Colorful Lighting HBM Shaders"),
-						false
-				));
-				HbmCompat.setShaderOverrideActive(true);
-				ColorfulLighting.LOGGER.info("HBM Modernized block_lit shaders match the known version; colored machine lighting enabled");
-			} else {
-				ColorfulLighting.LOGGER.info(
-						"HBM Modernized ships unknown block_lit shaders (mod updated?); machines get correct brightness but no colored light");
-			}
-		}
+		// TODO(1.21.1): re-enable HBM shader override if HBM Modernized releases for 1.21.1
 		if (ModList.get().isLoaded("embeddium")) {
 			registerPacks.add(makePack(
 					ResourceLocation.parse("colorful_lighting:colorful_lighting_embeddium_shaders"),
@@ -151,14 +138,32 @@ public class InternalPackRegistration {
 			        return;
 		        }
 		        
-		        final Pack.Info packInfo = createInfoForLatest(registerPack.displayName, !registerPack.display);
-		        final Pack pack = Pack.create(
-				        registerPack.addID, registerPack.displayName,
-				        false,
-				        (path) -> new PathPackResources(path, registerPack.resourcePath, true),
-				        packInfo, PackType.CLIENT_RESOURCES, registerPack.position, packInfo.hidden(), PackSource.BUILT_IN);
-		        event.addRepositorySource((packConsumer) ->
-				        packConsumer.accept(pack));
+		        final PackLocationInfo locationInfo = new PackLocationInfo(
+				        registerPack.addID,
+				        registerPack.displayName,
+				        PackSource.BUILT_IN,
+				        Optional.empty()
+		        );
+		        final Pack.ResourcesSupplier supplier = new Pack.ResourcesSupplier() {
+			        @Override
+			        public PackResources openPrimary(PackLocationInfo location) {
+				        return new PathPackResources(location, registerPack.resourcePath);
+			        }
+
+			        @Override
+			        public PackResources openFull(PackLocationInfo location, Pack.Metadata metadata) {
+				        return new PathPackResources(location, registerPack.resourcePath);
+			        }
+		        };
+		        final Pack pack = Pack.readMetaAndCreate(
+				        locationInfo,
+				        supplier,
+				        PackType.CLIENT_RESOURCES,
+				        new PackSelectionConfig(!registerPack.display, registerPack.position, !registerPack.display)
+		        );
+		        if (pack != null) {
+			        event.addRepositorySource((packConsumer) -> packConsumer.accept(pack));
+		        }
 	        }
 			
 	        seedInitialPackSelection();
@@ -186,16 +191,6 @@ public class InternalPackRegistration {
 			    selectedIds.add(registerPack.addID);
 		    }
 	    }
-    }
-
-    private static Pack.Info createInfoForLatest(Component description, boolean hidden) {
-        return new Pack.Info(
-                description,
-                SharedConstants.getCurrentVersion().getPackVersion(PackType.SERVER_DATA),
-                SharedConstants.getCurrentVersion().getPackVersion(PackType.CLIENT_RESOURCES),
-                FeatureFlagSet.of(),
-                hidden
-        );
     }
 
     private static boolean fileExists(IModInfo info, String path) {

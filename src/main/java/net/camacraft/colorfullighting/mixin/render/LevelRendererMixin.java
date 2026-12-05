@@ -8,7 +8,6 @@ import net.camacraft.colorfullighting.common.accessors.mixin.LevelAttachments;
 import net.camacraft.colorfullighting.common.accessors.mixin.LevelRendererAccessor;
 import net.camacraft.colorfullighting.common.util.ColorRGB8;
 import net.camacraft.colorfullighting.common.util.PackedLightData;
-import net.camacraft.colorfullighting.compat.create.CreateCompat;
 import net.camacraft.colorfullighting.compat.vanillin.VanillinChestLight;
 import net.camacraft.colorfullighting.compat.sodium.SodiumPackedLightData;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -37,8 +36,7 @@ public class LevelRendererMixin implements LevelRendererAccessor {
             return;
         }
 
-        if(CreateCompat.isAvailable() && CreateCompat.getInstance().colorfullighting$getLightColor(level, state, pos, cir))
-            return;
+        // TODO(1.21.1 Phase 3): re-enable CreateCompat Ponder light override when Create 1.21.1 compat is ported
 
         // Not every BlockAndTintGetter carries our attachments: flywheel bakes instance meshes
         // against EmptyVirtualBlockGetter (on its worker threads) and catnip's SuperByteBuffer

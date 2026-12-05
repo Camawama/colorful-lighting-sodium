@@ -93,7 +93,7 @@ public final class ItemGlows {
 
     private static int valueOf(ItemStack stack) {
         Item item = stack.getItem();
-        boolean plain = !stack.hasTag();
+        boolean plain = stack.isComponentsPatchEmpty();
         if (plain) {
             Integer known = VALUES.get(item);
             if (known != null) return known;

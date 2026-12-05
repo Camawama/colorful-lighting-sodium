@@ -1,18 +1,17 @@
 package net.camacraft.colorfullighting.event;
 
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import net.camacraft.colorfullighting.ColorfulLighting;
 import net.camacraft.colorfullighting.common.*;
 import net.camacraft.colorfullighting.common.accessors.mixin.LevelAttachments;
 import net.camacraft.colorfullighting.common.accessors.mixin.LevelRendererAccessor;
+import net.camacraft.colorfullighting.compat.distanthorizons.DhCompat;
 import net.camacraft.colorfullighting.compat.dynamiclights.DynamicLightsCompat;
 import net.camacraft.colorfullighting.compat.flywheel.FlywheelCompat;
-import net.camacraft.colorfullighting.compat.oculus.ShaderpackAutoPatcher;
-import net.camacraft.colorfullighting.compat.oculus.cmd.PackArgumentType;
-import net.camacraft.colorfullighting.compat.oculus.cmd.ShaderPackName;
-import net.camacraft.colorfullighting.compat.valkyrienskies.VsCompat;
-import net.camacraft.colorfullighting.compat.distanthorizons.DhCompat;
 import net.camacraft.colorfullighting.compat.immersiveportals.ImmersivePortalsCompat;
+import net.camacraft.colorfullighting.compat.oculus.ShaderpackAutoPatcher;
+import net.camacraft.colorfullighting.compat.valkyrienskies.VsCompat;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
@@ -21,31 +20,28 @@ import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraftforge.client.event.RegisterClientCommandsEvent;
-import net.minecraftforge.client.event.RenderLevelStageEvent;
-import net.minecraftforge.event.TickEvent;
-import net.minecraftforge.event.level.ChunkEvent;
-import net.minecraftforge.event.level.LevelEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.LogicalSide;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.neoforge.event.level.ChunkEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
+import net.neoforged.neoforge.event.tick.LevelTickEvent;
 
 public class ClientEventListener {
     private boolean wasShaderPackInUse = false;
     private String lastShaderPackName = null;
 
     @SubscribeEvent
-    public void onTick(TickEvent.LevelTickEvent event) {
-	    if (event.side != LogicalSide.CLIENT) return;
-	    // LevelTickEvent fires at START and END; without this gate the whole body ran twice
-	    // per tick (a solid ~5% of render-thread time in profiling, mostly the NBT cache scan)
-	    if (event.phase != TickEvent.Phase.END) return;
+    public void onTick(LevelTickEvent.Post event) {
+	    if (!event.getLevel().isClientSide()) return;
 
 	    if (ColorfulLighting.clientAccessor == null) return;
 	    var player = ColorfulLighting.clientAccessor.getPlayer();
 	    if (player == null) return;
 	    
 	    // Snapshot this level's dynamic light sources (SodiumDynamicLights, luminous entities)
-	    if (event.level instanceof ClientLevel clientLevel) {
+	    if (event.getLevel() instanceof ClientLevel clientLevel) {
 		    DynamicLightsCompat dynamicLights = ((LevelAttachments) clientLevel).colorfullighting$getDynamicLights();
 		    if (dynamicLights != null) dynamicLights.clientTick(clientLevel);
 	    }
@@ -59,25 +55,24 @@ public class ClientEventListener {
 			    pos.z + renderDistance
 	    );
 	    
-	    LevelAttachments attachments = (LevelAttachments) event.level;
+	    LevelAttachments attachments = (LevelAttachments) event.getLevel();
 		ColoredLightEngine engine = attachments.colorfullighting$getEngine();
 		engine.updateViewArea(viewArea);
 
 	    // If this level was remote until now (Immersive Portals), hand its coverage over from the
 	    // portal cells to the view area just established above. Must stay after updateViewArea.
-	    ImmersivePortalsCompat.onCurrentLevelTick(event.level);
+	    ImmersivePortalsCompat.onCurrentLevelTick(event.getLevel());
 
 	    // Keep a light region alive for every loaded Valkyrien Skies ship (no-op without VS).
 	    VsCompat compat = attachments.colorfullighting$getVSCompat();
-		if (compat != null) compat.clientTick(event.level);
+		if (compat != null) compat.clientTick(event.getLevel());
 	    
 	    // Re-reads tracked block entities' NBT and relights the ones whose resolved light changed.
 	    attachments.colorfullighting$getNbtCache().clientTick();
     }
 	
     @SubscribeEvent
-    public void onTick(TickEvent.ClientTickEvent event) {
-        if (event.phase == TickEvent.Phase.START) return;
+    public void onTick(ClientTickEvent.Post event) {
 
         // Check for Oculus shader state changes
 //        if (OculusCompat.isOculusLoaded()) {
@@ -158,9 +153,8 @@ public class ClientEventListener {
     public void onRenderLevelStage(RenderLevelStageEvent event) {
         if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_SKY || event.getStage() == RenderLevelStageEvent.Stage.AFTER_PARTICLES
                 || event.getStage() == RenderLevelStageEvent.Stage.AFTER_WEATHER) {
-            // the level's own camera rotation: the last stage is handed the projection in its place, and the stages of the
-            // chunk layers may come with a ship's pose
-            net.camacraft.colorfullighting.bloom.Bloom.view(event.getPoseStack().last().pose(), event.getProjectionMatrix());
+            // In 1.21+, camera rotation lives on modelViewMatrix rather than poseStack.
+            net.camacraft.colorfullighting.bloom.Bloom.view(event.getModelViewMatrix(), event.getProjectionMatrix());
         }
         if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
             LevelRenderer levelRenderer = Minecraft.getInstance().levelRenderer;
@@ -230,12 +224,12 @@ public class ClientEventListener {
                         )
                         .then(Commands.literal("patchshader")
 		                        .then(
-				                        Commands.argument("shader_pack", new PackArgumentType())
+				                        Commands.argument("shader_pack", StringArgumentType.string())
 				                        .executes(context -> {
-					                        ShaderPackName pck = context.getArgument("shader_pack", ShaderPackName.class);
+					                        String packName = StringArgumentType.getString(context, "shader_pack");
 											
 					                        context.getSource().sendSuccess(() -> Component.literal("Patching shaderpacks for Colorful Lighting..."), false);
-					                        ShaderpackAutoPatcher.runAsync(pck.getName(), message -> {
+					                        ShaderpackAutoPatcher.runAsync(packName, message -> {
 						                        var minecraft = Minecraft.getInstance();
 						                        minecraft.execute(() -> {
 							                        if (minecraft.player != null) {

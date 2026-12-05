@@ -1,9 +1,9 @@
 package net.camacraft.colorfullighting.compat.xaero.worldmap;
 
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * loads a region, or in the background for a region only seen zoomed out), written in the background a few seconds
  * after it changes and when leaving the world. Uses no Xaero class.
  */
-@Mod.EventBusSubscriber(modid = "colorful_lighting", value = Dist.CLIENT)
+@EventBusSubscriber(modid = "colorful_lighting", value = Dist.CLIENT)
 public final class WorldMapColorStore {
     static final Logger LOGGER = LoggerFactory.getLogger("ColorfulLighting/XaeroWorldMap");
     private static final long SAVE_DELAY_SECONDS = 5;

@@ -1,9 +1,9 @@
 package net.camacraft.colorfullighting.common;
 
-import net.minecraftforge.common.ForgeConfigSpec;
+import net.neoforged.neoforge.common.ModConfigSpec;
 
 public class ColorfulLightingConfig {
-    private static final ForgeConfigSpec.Builder BUILDER = new ForgeConfigSpec.Builder();
+    private static final ModConfigSpec.Builder BUILDER = new ModConfigSpec.Builder();
 
     /**
      * How hard the colored light propagator is allowed to work.
@@ -42,11 +42,11 @@ public class ColorfulLightingConfig {
         public double pauseFactor() { return pauseFactor; }
     }
 
-    public static final ForgeConfigSpec.BooleanValue ENABLED;
-    public static final ForgeConfigSpec.BooleanValue AUTO_PATCH_SHADERPACKS;
-    public static final ForgeConfigSpec.EnumValue<LightUpdateSpeed> LIGHT_UPDATE_SPEED;
-    public static final ForgeConfigSpec.BooleanValue FLYWHEEL_FORCE_TEXTURE_MODE;
-    public static final ForgeConfigSpec.BooleanValue AUTO_EMITTER_COLORS;
+    public static final ModConfigSpec.BooleanValue ENABLED;
+    public static final ModConfigSpec.BooleanValue AUTO_PATCH_SHADERPACKS;
+    public static final ModConfigSpec.EnumValue<LightUpdateSpeed> LIGHT_UPDATE_SPEED;
+    public static final ModConfigSpec.BooleanValue FLYWHEEL_FORCE_TEXTURE_MODE;
+    public static final ModConfigSpec.BooleanValue AUTO_EMITTER_COLORS;
     /**
      * Colored lighting on Distant Horizons LODs. {@link #AUTO} (the default) is on whenever Distant Horizons is installed;
      * {@code /cl dh on|off} pins it. Replaces the boolean {@code dhLodColor} (default false) of 2.7.2 and before, which every
@@ -55,23 +55,23 @@ public class ColorfulLightingConfig {
      */
     public enum DhLodColorMode { AUTO, ON, OFF }
 
-    public static final ForgeConfigSpec.EnumValue<DhLodColorMode> DH_LOD_COLOR_MODE;
-    public static final ForgeConfigSpec.BooleanValue DH_LODS_START_AT_VANILLA_FADE;
-    public static final ForgeConfigSpec.BooleanValue DH_LODS_HIDDEN_IN_FLUIDS;
-    public static final ForgeConfigSpec.BooleanValue DH_TRANSLUCENT_LODS_KEEP_DH_FADE;
-    public static final ForgeConfigSpec.BooleanValue SMOOTH_LIGHT_STAYS_BEHIND_BLOCKERS;
-    public static final ForgeConfigSpec.BooleanValue XAERO_MINIMAP_COLORS;
-    public static final ForgeConfigSpec.BooleanValue XAERO_WORLD_MAP_COLORS;
-    public static final ForgeConfigSpec.BooleanValue PARTICLE_LIGHT_RAMPS;
-    public static final ForgeConfigSpec.BooleanValue BLACKLIGHT;
-    public static final ForgeConfigSpec.DoubleValue BLACKLIGHT_STRENGTH;
-    public static final ForgeConfigSpec.BooleanValue BLACKLIGHT_ENTITIES;
-    public static final ForgeConfigSpec.BooleanValue BLOOM;
-    public static final ForgeConfigSpec.DoubleValue BLOOM_STRENGTH;
-    public static final ForgeConfigSpec.DoubleValue BLOOM_THRESHOLD;
-    public static final ForgeConfigSpec.BooleanValue BLOOM_SMOOTHING;
+    public static final ModConfigSpec.EnumValue<DhLodColorMode> DH_LOD_COLOR_MODE;
+    public static final ModConfigSpec.BooleanValue DH_LODS_START_AT_VANILLA_FADE;
+    public static final ModConfigSpec.BooleanValue DH_LODS_HIDDEN_IN_FLUIDS;
+    public static final ModConfigSpec.BooleanValue DH_TRANSLUCENT_LODS_KEEP_DH_FADE;
+    public static final ModConfigSpec.BooleanValue SMOOTH_LIGHT_STAYS_BEHIND_BLOCKERS;
+    public static final ModConfigSpec.BooleanValue XAERO_MINIMAP_COLORS;
+    public static final ModConfigSpec.BooleanValue XAERO_WORLD_MAP_COLORS;
+    public static final ModConfigSpec.BooleanValue PARTICLE_LIGHT_RAMPS;
+    public static final ModConfigSpec.BooleanValue BLACKLIGHT;
+    public static final ModConfigSpec.DoubleValue BLACKLIGHT_STRENGTH;
+    public static final ModConfigSpec.BooleanValue BLACKLIGHT_ENTITIES;
+    public static final ModConfigSpec.BooleanValue BLOOM;
+    public static final ModConfigSpec.DoubleValue BLOOM_STRENGTH;
+    public static final ModConfigSpec.DoubleValue BLOOM_THRESHOLD;
+    public static final ModConfigSpec.BooleanValue BLOOM_SMOOTHING;
 
-    public static final ForgeConfigSpec SPEC;
+    public static final ModConfigSpec SPEC;
 
     static {
         ENABLED = BUILDER.comment("Enable colorful lighting").define("enabled", true);
@@ -324,7 +324,7 @@ public class ColorfulLightingConfig {
         if (forceTextureModeFromFile != null) return forceTextureModeFromFile;
         boolean result = false;
         try {
-            java.nio.file.Path path = net.minecraftforge.fml.loading.FMLPaths.CONFIGDIR.get()
+            java.nio.file.Path path = net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get()
                     .resolve("colorful_lighting-client.toml");
             if (java.nio.file.Files.exists(path)) {
                 for (String line : java.nio.file.Files.readAllLines(path)) {

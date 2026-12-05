@@ -3,7 +3,7 @@ package net.camacraft.colorfullighting.resourcemanager;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.repository.Pack;
-import net.minecraftforge.forgespi.language.IModFileInfo;
+import net.neoforged.neoforgespi.language.IModFileInfo;
 
 import java.nio.file.Path;
 

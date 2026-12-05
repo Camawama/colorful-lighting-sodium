@@ -93,7 +93,7 @@ public abstract class ShaderInstanceMixin implements CLExtendedShader {
 		if (colorfullighting$NIGHT_VIBRANCY != null) {
 			ClientLevel level = Minecraft.getInstance().level;
 			if (level != null) {
-				float nightFactor = level.getStarBrightness(Minecraft.getInstance().getFrameTime());
+				float nightFactor = level.getStarBrightness(Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false));
 				int phase = level.getMoonPhase();
 				float moonVibrancy = Config.getMoonVibrancy(phase);
 				float totalVibrancy = nightFactor * moonVibrancy;

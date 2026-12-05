@@ -17,7 +17,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraftforge.registries.ForgeRegistries;
+import net.minecraft.core.registries.BuiltInRegistries;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -78,7 +78,7 @@ public class Config {
     private static <T> Map<Block, T> byBlock(Map<ResourceLocation, T> byId) {
         Map<Block, T> result = new HashMap<>(byId.size() * 2);
         for (var entry : byId.entrySet()) {
-            Block block = ForgeRegistries.BLOCKS.getValue(entry.getKey());
+            Block block = BuiltInRegistries.BLOCK.get(entry.getKey());
             if (block != null && block != Blocks.AIR) result.put(block, entry.getValue());
         }
         return result;
@@ -233,7 +233,7 @@ public class Config {
     /** Cold path: resolves an id through the registry. Never call this during light propagation. */
     @Nullable
     public static VariantList<ColorEmitter> getBlockEmitterConfig(ResourceLocation blockId) {
-        Block block = ForgeRegistries.BLOCKS.getValue(blockId);
+        Block block = BuiltInRegistries.BLOCK.get(blockId);
         return block == null || block == Blocks.AIR ? null : colorEmitters.get(block);
     }
 

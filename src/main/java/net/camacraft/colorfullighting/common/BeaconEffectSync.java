@@ -3,6 +3,7 @@ package net.camacraft.colorfullighting.common;
 import net.camacraft.colorfullighting.common.accessors.mixin.LevelAttachments;
 import net.camacraft.colorfullighting.mixin.BeaconBlockEntityAccessor;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
@@ -53,7 +54,7 @@ public final class BeaconEffectSync {
 
     /** The local player confirmed an effect in the beacon screen. */
     public static void onSetBeaconEffects(@Nullable Level level, @Nullable Player player,
-                                          Optional<MobEffect> primary, Optional<MobEffect> secondary) {
+                                          Optional<Holder<MobEffect>> primary, Optional<Holder<MobEffect>> secondary) {
         BlockPos pos = lastOpenedBeacon;
         if (pos == null || level == null || player == null) return;
         if (player.blockPosition().distSqr(pos) > MAX_DISTANCE_SQUARED) return;
