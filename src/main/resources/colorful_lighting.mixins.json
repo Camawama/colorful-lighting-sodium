@@ -57,6 +57,7 @@
     "compat.sable.SableClientSubLevelMixin",
     "compat.sable.SableEntityRendererMixin",
     "compat.sable.SableFlywheelLightStorageMixin",
+    "compat.veil.VeilChunkVertexMixin",
     "compat.veil.VeilVanillaShaderCompilerMixin"
   ],
   "injectors": {

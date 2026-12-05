@@ -76,6 +76,10 @@ public class ColorfulLightingMixinPlugin implements IMixinConfigPlugin {
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
         if (mixinClassName.contains(".veil.")) {
+            if (mixinClassName.endsWith(".VeilChunkVertexMixin")) {
+                return hasClass("foundry.veil.forge.compat.sodium.VeilChunkVertex")
+                        && hasClass("net.caffeinemc.mods.sodium.client.SodiumClientMod");
+            }
             return hasClass("foundry.veil.impl.client.render.dynamicbuffer.VanillaShaderCompiler");
         }
         if (mixinClassName.contains(".sable.")) {
