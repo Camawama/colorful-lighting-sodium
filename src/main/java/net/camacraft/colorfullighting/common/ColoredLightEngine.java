@@ -13,6 +13,7 @@ import net.camacraft.colorfullighting.compat.distanthorizons.DhCompat;
 import net.camacraft.colorfullighting.compat.dynamiclights.DynamicLightsCompat;
 import net.camacraft.colorfullighting.compat.flywheel.FlywheelCompat;
 import net.camacraft.colorfullighting.compat.oculus.OculusCompat;
+import net.camacraft.colorfullighting.compat.sable.SableCompat;
 import net.camacraft.colorfullighting.compat.sodium.SodiumCompat;
 import net.camacraft.colorfullighting.compat.sodium.SodiumWorldRebuild;
 import net.camacraft.colorfullighting.compat.xaero.XaeroChunkRefresh;
@@ -857,6 +858,7 @@ public class ColoredLightEngine {
         // level IS the current one — a remote level (Immersive Portals) must not schedule its
         // sections there; its own renderer is reached through level.setSectionDirty below.
         boolean sodiumRebuild = SodiumCompat.isSodiumLoaded() && Minecraft.getInstance().level == level.getLevel();
+        boolean sableVanillaRebuild = SableCompat.isAvailable() && !sodiumRebuild && Minecraft.getInstance().level == level.getLevel();
         boolean flywheelTracking = FlywheelCompat.isAvailable();
 
         for (long dirtySection : sectionsToUpdate) {
@@ -865,13 +867,18 @@ public class ColoredLightEngine {
             int sectionZ = SectionPos.z(dirtySection);
             level.setSectionDirty(sectionX, sectionY, sectionZ);
 
-            // Force immediate Sodium rebuild if present
+            // Force immediate Sodium rebuild if present (Sable's SodiumWorldRendererMixin also forwards this to sublevels)
             if (sodiumRebuild) {
                 SodiumWorldRebuild.scheduleRebuild(sectionX, sectionY, sectionZ, true);
+            } else if (sableVanillaRebuild) {
+                SableCompat.markSectionDirty(this.level.getLevel(), sectionX, sectionY, sectionZ);
             }
 
             if (flywheelTracking) {
-	            ((LevelAttachments) this.level).colorfullighting$getFlywheelCompat().onLightUpdate(sectionX, sectionY, sectionZ, dirtySection, this.level.getLevel());
+                FlywheelCompat fw = ((LevelAttachments) this.level).colorfullighting$getFlywheelCompat();
+                if (fw != null) {
+                    fw.onLightUpdate(sectionX, sectionY, sectionZ, dirtySection, this.level.getLevel());
+                }
             }
         }
 

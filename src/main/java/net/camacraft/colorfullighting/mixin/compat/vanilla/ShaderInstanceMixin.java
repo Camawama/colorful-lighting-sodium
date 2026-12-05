@@ -58,6 +58,15 @@ public abstract class ShaderInstanceMixin implements CLExtendedShader {
 		colorfullighting$uvStrength = net.camacraft.colorfullighting.compat.vanilla.EntityBlacklight.init(this.programId);
 	}
 
+	/**
+	 * Refreshes cached raw GL uniform locations whenever a shader's OpenGL program is swapped
+	 * and relinked (e.g. Veil's dynamic-buffer vanilla shader recompiler calling updateLocations).
+	 */
+	@Inject(at = @At("TAIL"), method = "updateLocations")
+	private void colorfullighting$refreshLocations(CallbackInfo ci) {
+		colorfullighting$uvStrength = net.camacraft.colorfullighting.compat.vanilla.EntityBlacklight.init(this.programId);
+	}
+
 	/** Blacklight on entities (2.11.1): where this program takes the ultraviolet's strength, or -1 for a shader without it. */
 	@Unique
 	private int colorfullighting$uvStrength = -1;

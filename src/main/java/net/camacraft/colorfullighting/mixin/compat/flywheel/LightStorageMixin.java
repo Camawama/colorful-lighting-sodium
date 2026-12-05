@@ -38,11 +38,12 @@ public class LightStorageMixin implements ColoredLightStorageHolder {
     @Inject(method = "<init>", at = @At("TAIL"))
     private void colorfullighting$init(CallbackInfo ci) {
         if (FlywheelCompat.isAvailable()) {
-	        LevelAccessor lvl = ((LightStorage) (Object) this).level();
-			FlywheelCompat compat = ((LevelAttachments) lvl).colorfullighting$getFlywheelCompat();
-			if (compat == null) return;
-			ColoredLightFlywheelStorage strg = new ColoredLightFlywheelStorage(lvl);
-	        compat.setStorage(strg);
+            LevelAccessor lvl = ((LightStorage) (Object) this).level();
+            if (!(lvl instanceof LevelAttachments attachments)) return;
+            FlywheelCompat compat = attachments.colorfullighting$getFlywheelCompat();
+            if (compat == null) return;
+            ColoredLightFlywheelStorage strg = new ColoredLightFlywheelStorage(lvl);
+            compat.setStorage(strg);
             colorfullighting$storage = strg;
         }
     }

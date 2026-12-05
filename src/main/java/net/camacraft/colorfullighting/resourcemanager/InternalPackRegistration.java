@@ -80,18 +80,35 @@ public class InternalPackRegistration {
 	    if (ModList.get().isLoaded("flywheel")) {
 		    flywheelShaderFamily = findFlywheelShaderFamily();
 		    if (flywheelShaderFamily != null) {
-			    registerPacks.add(makePack(
-					    ResourceLocation.parse("colorful_lighting:colorful_lighting_flywheel_shaders"),
-					    Component.literal("Colorful Lighting Flywheel Shaders"),
-					    false
-			    ));
-			    registerPacks.add(makePack(
-					    ResourceLocation.parse("colorful_lighting:colorful_lighting_flywheel_shaders_" + flywheelShaderFamily),
-					    Component.literal("Colorful Lighting Flywheel Shaders (" + flywheelShaderFamily + ")"),
-					    false
-			    ));
-			    ColorfulLighting.LOGGER.info("Flywheel ships the {} internal shaders; colored light on Flywheel-rendered objects uses the matching shader copies",
-					    flywheelShaderFamily);
+			    if (ModList.get().isLoaded("sable")) {
+				    if (sableFlywheelShadersMatch()) {
+					    registerPacks.add(makePack(
+							    ResourceLocation.parse("colorful_lighting:colorful_lighting_flywheel_shaders_sable"),
+							    Component.literal("Colorful Lighting Flywheel Shaders (Sable)"),
+							    false
+					    ));
+					    flywheelShaderFamily = flywheelShaderFamily + "+sable";
+					    ColorfulLighting.LOGGER.info("Sable + Flywheel ({}) detected; colored light on Flywheel-rendered objects uses the Sable multi-scene shader pack",
+							    flywheelShaderFamily);
+				    } else {
+					    flywheelShaderFamily = null;
+					    ColorfulLighting.LOGGER.warn(
+							    "Sable is installed with unrecognized Flywheel shader overrides; Flywheel-rendered objects keep Sable/Flywheel's own lighting");
+				    }
+			    } else {
+				    registerPacks.add(makePack(
+						    ResourceLocation.parse("colorful_lighting:colorful_lighting_flywheel_shaders"),
+						    Component.literal("Colorful Lighting Flywheel Shaders"),
+						    false
+				    ));
+				    registerPacks.add(makePack(
+						    ResourceLocation.parse("colorful_lighting:colorful_lighting_flywheel_shaders_" + flywheelShaderFamily),
+						    Component.literal("Colorful Lighting Flywheel Shaders (" + flywheelShaderFamily + ")"),
+						    false
+				    ));
+				    ColorfulLighting.LOGGER.info("Flywheel ships the {} internal shaders; colored light on Flywheel-rendered objects uses the matching shader copies",
+						    flywheelShaderFamily);
+			    }
 		    } else {
 			    ColorfulLighting.LOGGER.warn(
 					    "Flywheel ships internal shaders Colorful Lighting has no patched copy of (Flywheel updated?); Flywheel-rendered objects keep Flywheel's own lighting");
@@ -227,6 +244,30 @@ public class InternalPackRegistration {
     /** Whether Colorful Lighting's Flywheel shader copies are loaded (FlywheelCompat stays off without them). */
     public static boolean flywheelShadersActive() {
         return flywheelShaderFamily != null;
+    }
+
+    /** Whether Sable ships the multi-scene Flywheel shader overrides expected by colorful_lighting_flywheel_shaders_sable. */
+    private static boolean sableFlywheelShadersMatch() {
+        try {
+            Path internal = ModList.get().getModFileById("sable").getFile()
+                    .findResource("assets", "flywheel", "flywheel", "internal");
+            Path lut = internal.resolve("light_lut.glsl");
+            Path common = internal.resolve("common.vert");
+            Path apiFrag = internal.resolve("api_impl.frag");
+            if (!Files.exists(lut) || !Files.exists(common) || !Files.exists(apiFrag)) {
+                return false;
+            }
+            String lutSrc = Files.readString(lut, java.nio.charset.StandardCharsets.UTF_8);
+            String commonSrc = Files.readString(common, java.nio.charset.StandardCharsets.UTF_8);
+            String apiFragSrc = Files.readString(apiFrag, java.nio.charset.StandardCharsets.UTF_8);
+            return lutSrc.contains("_flw_chunkCoordToSectionIndex(uint sceneId,")
+                    && commonSrc.contains("_flw_lightingSceneId")
+                    && commonSrc.contains("_flw_lightingSceneMatrix")
+                    && apiFragSrc.contains("flw_vertexLightingSceneId");
+        } catch (Exception e) {
+            ColorfulLighting.LOGGER.warn("Could not inspect Sable's Flywheel shader overrides", e);
+            return false;
+        }
     }
 
     /** The family whose reference copies match the internal vertex shaders the loaded Flywheel ships, or null. */

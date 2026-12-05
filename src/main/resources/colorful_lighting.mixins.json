@@ -42,7 +42,22 @@
     "compat.sodium06.SodiumFlatLightPipelineMixin",
     "compat.sodium06.SodiumSmoothLightPipelineMixin",
     "compat.sodium06.ShaderLoaderMixin",
-    "compat.sodium06.DefaultShaderInterfaceMixin"
+    "compat.sodium06.DefaultShaderInterfaceMixin",
+    "compat.create.AnimatedSceneElementBaseMixin",
+    "compat.create.ChainConveyorRendererMixin",
+    "compat.create.ShadeSeparatingSuperByteBufferMixin",
+    "compat.create.VirtualRenderWorldAccessor",
+    "compat.flywheel.ColoredLitInstanceMixin",
+    "compat.flywheel.GlCompatMixin",
+    "compat.flywheel.GlProgramMixin",
+    "compat.flywheel.InstancedLightMixin",
+    "compat.flywheel.LightBuffersMixin",
+    "compat.flywheel.LightStorageMixin",
+    "compat.vanillin.VanillinChestVisualMixin",
+    "compat.sable.SableClientSubLevelMixin",
+    "compat.sable.SableEntityRendererMixin",
+    "compat.sable.SableFlywheelLightStorageMixin",
+    "compat.veil.VeilVanillaShaderCompilerMixin"
   ],
   "injectors": {
     "defaultRequire": 1

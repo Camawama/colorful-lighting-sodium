@@ -5,11 +5,13 @@ import net.camacraft.colorfullighting.accessors.MinecraftWrapper;
 import net.camacraft.colorfullighting.common.ColoredLightEngine;
 import net.camacraft.colorfullighting.common.ColorfulLightingConfig;
 import net.camacraft.colorfullighting.common.accessors.ClientAccessor;
+import net.camacraft.colorfullighting.compat.create.CreateCompat;
 import net.camacraft.colorfullighting.compat.distanthorizons.DhCompat;
 import net.camacraft.colorfullighting.compat.dynamiclights.DynamicLightsCompat;
 import net.camacraft.colorfullighting.compat.flywheel.FlywheelCompat;
 import net.camacraft.colorfullighting.compat.oculus.OculusCompat;
 import net.camacraft.colorfullighting.compat.oculus.ShaderpackAutoPatcher;
+import net.camacraft.colorfullighting.compat.sable.SableCompat;
 import net.camacraft.colorfullighting.compat.truedarkness.TrueDarknessCompat;
 import net.camacraft.colorfullighting.compat.valkyrienskies.VsCompat;
 import net.camacraft.colorfullighting.event.ClientEventListener;
@@ -76,10 +78,19 @@ public class ColorfulLighting
             FlywheelCompat.init();
             LOGGER.info("Flywheel detected!");
         }
-        // TODO(1.21.1 Phase 3): re-enable CreateCompat once Create 1.21.1 compat is ported
-        if (ModList.get().isLoaded("valkyrienskies")) {
+        if (ModList.get().isLoaded("create")) {
+            CreateCompat.init();
+            LOGGER.info("Create detected!");
+        }
+        if (ModList.get().isLoaded("sable")) {
+            SableCompat.init();
+            LOGGER.info("Sable detected! Colored light will propagate on Sable / Create Aeronautics sublevels.");
+        }
+        if (ModList.get().isLoaded("valkyrienskies") || SableCompat.isAvailable()) {
             VsCompat.init();
-            LOGGER.info("Valkyrien Skies detected!");
+            if (ModList.get().isLoaded("valkyrienskies")) {
+                LOGGER.info("Valkyrien Skies detected!");
+            }
         }
         if (ModList.get().isLoaded("immersive_portals") || ModList.get().isLoaded("imm_ptl_core")) {
             LOGGER.info("Immersive Portals detected! Colored light will follow dimensions seen through portals.");

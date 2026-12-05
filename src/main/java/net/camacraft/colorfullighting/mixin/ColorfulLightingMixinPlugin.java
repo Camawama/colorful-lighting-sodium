@@ -75,6 +75,15 @@ public class ColorfulLightingMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        if (mixinClassName.contains(".veil.")) {
+            return hasClass("foundry.veil.impl.client.render.dynamicbuffer.VanillaShaderCompiler");
+        }
+        if (mixinClassName.contains(".sable.")) {
+            if (mixinClassName.endsWith(".SableFlywheelLightStorageMixin")) {
+                return hasClass("dev.ryanhcode.sable.neoforge.compatibility.flywheel.SableFlywheelLightStorage");
+            }
+            return hasClass("dev.ryanhcode.sable.Sable");
+        }
         if (mixinClassName.contains(".flywheel.")) {
             // Ensure Flywheel 1.0+ is installed before applying flywheel mixins
             return hasClass("dev.engine_room.flywheel.backend.engine.LightStorage");
@@ -84,7 +93,18 @@ public class ColorfulLightingMixinPlugin implements IMixinConfigPlugin {
             return hasClass("dev.engine_room.vanillin.visuals.ChestVisual");
         }
         if (mixinClassName.contains(".create.")) {
-            // Ensure Create 0.6+ is installed before applying create mixins
+            if (mixinClassName.endsWith(".ShadeSeparatingSuperByteBufferMixin")) {
+                return hasClass("net.createmod.catnip.render.ShadeSeparatingSuperByteBuffer");
+            }
+            if (mixinClassName.endsWith(".AnimatedSceneElementBaseMixin")) {
+                return hasClass("net.createmod.ponder.foundation.element.AnimatedSceneElementBase");
+            }
+            if (mixinClassName.endsWith(".VirtualRenderWorldAccessor")) {
+                return hasClass("com.simibubi.create.foundation.virtualWorld.VirtualRenderWorld");
+            }
+            if (mixinClassName.endsWith(".ChainConveyorRendererMixin")) {
+                return hasClass("com.simibubi.create.content.kinetics.chainConveyor.ChainConveyorRenderer");
+            }
             return hasClass("net.createmod.catnip.render.ShadeSeparatingSuperByteBuffer");
         }
         if (mixinClassName.contains(".flerovium.")) {

@@ -60,14 +60,9 @@ sourceSets.main {
     }
     java {
         // Phase 1 NeoForge 1.21.1 port (core engine + vanilla renderer):
-        // Temporarily exclude 1.20.1 third-party compat implementations and mixins that import
-        // external mod jars until Phase 2 (Sodium 0.6+) and Phase 3 (Sable / Create Aeronautics / etc.).
-        exclude 'net/camacraft/colorfullighting/compat/create/**'
+        // Temporarily exclude remaining 1.20.1 third-party compat implementations that haven't been ported yet.
         exclude 'net/camacraft/colorfullighting/compat/distanthorizons/DhCompatImpl.java'
         exclude 'net/camacraft/colorfullighting/compat/distanthorizons/DhTerrainColorShaderProgram.java'
-        exclude 'net/camacraft/colorfullighting/compat/flywheel/ColoredLightFlywheelStorage.java'
-        exclude 'net/camacraft/colorfullighting/compat/flywheel/ColoredLightStorageHolder.java'
-        exclude 'net/camacraft/colorfullighting/compat/flywheel/FlwIndirect.java'
         exclude 'net/camacraft/colorfullighting/compat/hbm/**'
         exclude 'net/camacraft/colorfullighting/compat/oculus/CommonTransformations.java'
         exclude 'net/camacraft/colorfullighting/compat/oculus/cmd/PackArgumentType.java'
@@ -77,9 +72,7 @@ sourceSets.main {
         exclude 'net/camacraft/colorfullighting/compat/xaero/worldmap/WorldMapColors.java'
         exclude 'net/camacraft/colorfullighting/compat/xaero/worldmap/WorldMapColorTextures.java'
         exclude 'net/camacraft/colorfullighting/common/accessors/mixin/iris/**'
-        exclude 'net/camacraft/colorfullighting/mixin/compat/create/**'
         exclude 'net/camacraft/colorfullighting/mixin/compat/flopper/**'
-        exclude 'net/camacraft/colorfullighting/mixin/compat/flywheel/**'
         exclude 'net/camacraft/colorfullighting/mixin/compat/hbm/**'
         exclude 'net/camacraft/colorfullighting/mixin/compat/iris/**'
         exclude 'net/camacraft/colorfullighting/mixin/compat/nvidium/**'
@@ -103,70 +96,127 @@ repositories {
     }
 }
 
-// Sodium 0.8.x on NeoForge 1.21.1 ships as a bootstrap/service jar with the actual mod classes
-// nested inside META-INF/jarjar/net.caffeinemc.sodium-neoforge-*-mod.jar. Extract the inner mod
-// jar once for compileOnly; at runtime (-PwithSodium=true) NeoForge loads the full wrapper jar.
+// Optional compat mod jars resolved from Modrinth for compileOnly (including nested JarJar
+// artifacts like Sodium's -mod.jar, Create's bundled Flywheel & Ponder, and Sable's companion
+// library) and selectively staged into test-environments/neoforge-1.21.1/game/mods/ at runtime.
 configurations {
-    sodiumBootstrap {
-        transitive = false
-    }
+    sodiumMod { transitive = false }
+    createMod { transitive = false }
+    sableMod { transitive = false }
+    aeronauticsMod { transitive = false }
 }
 
-def withSodium = project.hasProperty('withSodium') && project.property('withSodium').toString().toBoolean()
-def sodiumExtractedModJar = layout.buildDirectory.file('extracted-deps/sodium-neoforge-0.8.13+mc1.21.1-mod.jar')
+def propBool = { String name ->
+    project.hasProperty(name) && project.property(name).toString().toBoolean()
+}
+def withFullStack = propBool('withFullStack')
+def withAeronautics = withFullStack || propBool('withAeronautics')
+def withSodium = withFullStack || propBool('withSodium')
+def withCreate = withFullStack || withAeronautics || propBool('withCreate')
+def withSable = withFullStack || withAeronautics || propBool('withSable')
 
-def extractSodiumModJar = tasks.register('extractSodiumModJar') {
-    inputs.files(configurations.sodiumBootstrap)
-    outputs.file(sodiumExtractedModJar)
+def extractedDepsDir = layout.buildDirectory.dir('extracted-deps')
+def sodiumExtractedModJar = layout.buildDirectory.file('extracted-deps/sodium-neoforge-0.8.13+mc1.21.1-mod.jar')
+def flywheelExtractedJar = layout.buildDirectory.file('extracted-deps/flywheel-neoforge-1.21.1-1.0.6.jar')
+def ponderExtractedJar = layout.buildDirectory.file('extracted-deps/ponder-neoforge-1.0.82+mc1.21.1.jar')
+def sableCompanionExtractedJar = layout.buildDirectory.file('extracted-deps/sable-companion-common-1.21.1-1.6.0.jar')
+
+def extractCompatJars = tasks.register('extractCompatJars') {
+    inputs.files(configurations.sodiumMod, configurations.createMod, configurations.sableMod)
+    outputs.files(sodiumExtractedModJar, flywheelExtractedJar, ponderExtractedJar, sableCompanionExtractedJar)
     doLast {
-        def wrapperJar = configurations.sodiumBootstrap.singleFile
-        def outFile = sodiumExtractedModJar.get().asFile
-        outFile.parentFile.mkdirs()
-        new java.util.zip.ZipFile(wrapperJar).withCloseable { zf ->
-            def entry = zf.entries().toList().find { it.name.startsWith('META-INF/jarjar/') && it.name.endsWith('-mod.jar') }
-            if (entry == null) {
-                // Plain non-wrapper jar (e.g. Sodium 0.6.x): copy directly
-                outFile.bytes = wrapperJar.bytes
-            } else {
-                zf.getInputStream(entry).withCloseable { is ->
-                    outFile.bytes = is.readAllBytes()
+        def extractNested = { File outerJar, Closure<Boolean> matcher, File outFile, boolean fallbackCopy ->
+            outFile.parentFile.mkdirs()
+            new java.util.zip.ZipFile(outerJar).withCloseable { zf ->
+                def entry = zf.entries().toList().find { matcher(it.name) }
+                if (entry == null) {
+                    if (fallbackCopy) {
+                        outFile.bytes = outerJar.bytes
+                    } else {
+                        throw new GradleException("Could not find nested jar inside ${outerJar.name} for ${outFile.name}")
+                    }
+                } else {
+                    zf.getInputStream(entry).withCloseable { is ->
+                        outFile.bytes = is.readAllBytes()
+                    }
                 }
             }
         }
+        extractNested(
+                configurations.sodiumMod.singleFile,
+                { String n -> n.startsWith('META-INF/jarjar/') && n.endsWith('-mod.jar') },
+                sodiumExtractedModJar.get().asFile,
+                true
+        )
+        extractNested(
+                configurations.createMod.singleFile,
+                { String n -> n.startsWith('META-INF/jarjar/flywheel-') && n.endsWith('.jar') },
+                flywheelExtractedJar.get().asFile,
+                false
+        )
+        extractNested(
+                configurations.createMod.singleFile,
+                { String n -> n.startsWith('META-INF/jarjar/ponder-') && n.endsWith('.jar') },
+                ponderExtractedJar.get().asFile,
+                false
+        )
+        extractNested(
+                configurations.sableMod.singleFile,
+                { String n -> n.startsWith('META-INF/jarjar/sable-companion-') && n.endsWith('.jar') },
+                sableCompanionExtractedJar.get().asFile,
+                false
+        )
     }
 }
 
-def sodiumTestModsDir = project.file('test-environments/neoforge-1.21.1/game/mods')
-def syncSodiumTestMod = tasks.register('syncSodiumTestMod') {
-    inputs.files(configurations.sodiumBootstrap)
+def testModsDir = project.file('test-environments/neoforge-1.21.1/game/mods')
+def syncTestMods = tasks.register('syncTestMods') {
     inputs.property('withSodium', withSodium)
+    inputs.property('withCreate', withCreate)
+    inputs.property('withSable', withSable)
+    inputs.property('withAeronautics', withAeronautics)
+    if (withSodium) inputs.files(configurations.sodiumMod)
+    if (withCreate) inputs.files(configurations.createMod)
+    if (withSable) inputs.files(configurations.sableMod)
+    if (withAeronautics) inputs.files(configurations.aeronauticsMod)
     doLast {
-        sodiumTestModsDir.mkdirs()
-        // Remove any previously staged Sodium jar first so vanilla runs stay clean
-        sodiumTestModsDir.listFiles()?.each { f ->
-            if (f.name.startsWith('sodium-') && f.name.endsWith('.jar')) {
+        testModsDir.mkdirs()
+        // Remove any previously staged optional test mod jars first so vanilla / partial runs stay clean
+        def managedPrefixes = ['sodium-', 'create-', 'sable-', 'create-aeronautics-']
+        testModsDir.listFiles()?.each { f ->
+            if (f.name.endsWith('.jar') && managedPrefixes.any { f.name.startsWith(it) }) {
                 f.delete()
             }
         }
-        if (withSodium) {
-            def wrapperJar = configurations.sodiumBootstrap.singleFile
-            new File(sodiumTestModsDir, wrapperJar.name).bytes = wrapperJar.bytes
+        def stage = { Configuration cfg ->
+            def jarFile = cfg.singleFile
+            new File(testModsDir, jarFile.name).bytes = jarFile.bytes
         }
+        if (withSodium) stage(configurations.sodiumMod)
+        if (withCreate) stage(configurations.createMod)
+        if (withSable) stage(configurations.sableMod)
+        if (withAeronautics) stage(configurations.aeronauticsMod)
     }
 }
 
 tasks.named('compileJava').configure {
-    dependsOn extractSodiumModJar
+    dependsOn extractCompatJars
 }
 
 tasks.matching { it.name == 'runClient' }.configureEach {
-    dependsOn syncSodiumTestMod
+    dependsOn syncTestMods
 }
 
 dependencies {
     // NeoForge 1.21.1 bundles Mixin and MixinExtras natively.
-    sodiumBootstrap 'maven.modrinth:sodium:mc1.21.1-0.8.13-neoforge'
-    compileOnly files(sodiumExtractedModJar) { builtBy extractSodiumModJar }
+    sodiumMod 'maven.modrinth:sodium:mc1.21.1-0.8.13-neoforge'
+    createMod 'maven.modrinth:create:UjX6dr61'
+    sableMod 'maven.modrinth:sable:fg9dTRz9'
+    aeronauticsMod 'maven.modrinth:create-aeronautics:demX2roU'
+
+    compileOnly('maven.modrinth:create:UjX6dr61') { transitive = false }
+    compileOnly('maven.modrinth:sable:fg9dTRz9') { transitive = false }
+    compileOnly files(extractCompatJars)
 }
 
 tasks.named('processResources', ProcessResources).configure {

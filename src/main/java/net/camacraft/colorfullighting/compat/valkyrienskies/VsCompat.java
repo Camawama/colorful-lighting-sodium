@@ -4,51 +4,49 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.camacraft.colorfullighting.ColorfulLighting;
 import net.camacraft.colorfullighting.common.ViewArea;
 import net.camacraft.colorfullighting.common.accessors.mixin.LevelAttachments;
+import net.camacraft.colorfullighting.compat.sable.SableCompat;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 
 /**
- * Valkyrien Skies compat: keeps a colored light region (see ColoredLightEngine.LightRegion) alive
- * for every loaded ship, following the ship's shipyard chunks, so colored light propagates on ships
- * exactly like in the world. This class deliberately references no VS types — it is safe to load
- * when VS is absent; everything VS-specific lives in {@link VsCompatImpl}, loaded on first tick.
+ * Physics-sublevel / shipyard compat (Sable / Create Aeronautics, and Valkyrien Skies when present):
+ * keeps a colored light region (see ColoredLightEngine.LightRegion) alive for every loaded ship or
+ * sublevel plot, following its chunks, so colored light propagates on ships/airships and mirrors
+ * across world <-> sublevel boundaries. Deliberately references no Sable or VS types directly.
  */
 public final class VsCompat {
     private static boolean available;
-    /**
-     * Immutable per-ship snapshot published for other threads. The light propagator consults it via
-     * {@link #isKnownEmptyShipChunk} while the client thread replaces the array; entries are never
-     * mutated after publication.
-     */
-	// TODO: needs to not be global state
     private volatile ShipSnapshot[] snapshot = new ShipSnapshot[0];
-
-    /**
-     * Per-ship coordinate mapping, republished every client tick (ship transforms change every
-     * tick). Read from the light propagator and chunk-build threads via the volatile array; the
-     * records and their transform arrays are never mutated after publication.
-     */
-    // TODO: needs to not be global state
     private volatile ShipMirror[] mirrors = new ShipMirror[0];
 
     /** How far outside a ship's shipyard block bounds a position still counts as that shipyard. */
     private static final double SHIPYARD_MARGIN = 8.0;
 
-    // TODO(1.21.1): VsCompatImpl is excluded in Phase 1; re-enable once VS2 / Sable physics compat is ported.
+    private final SableCompat.Handler sableHandler;
+
     public VsCompat() {
+        this.sableHandler = SableCompat.isAvailable() ? SableCompat.createHandler(this) : null;
     }
 
     public static void init() {
-        available = false;
+        available = SableCompat.isAvailable();
     }
 
     public static boolean isAvailable() {
         return available;
     }
-	
-	/** Called once per client tick from ClientEventListener; no-op when VS is absent. */
+
+    /** Called once per client tick from ClientEventListener; no-op when no ship/sublevel mod is active. */
     public void clientTick(Level level) {
-        // No-op in Phase 1 until physics-mod compat (Sable / VS2) is wired in Phase 3.
+        if (!available || sableHandler == null) return;
+        try {
+            sableHandler.tick(level);
+        } catch (RuntimeException | LinkageError e) {
+            ColorfulLighting.LOGGER.warn("Disabling Sable sublevel light tracking after unexpected error", e);
+            available = false;
+            publish(new ShipSnapshot[0]);
+            publishMirrors(new ShipMirror[0]);
+        }
     }
 
     /**
@@ -67,16 +65,16 @@ public final class VsCompat {
         return false;
     }
 
-    void publish(ShipSnapshot[] ships) {
+    public void publish(ShipSnapshot[] ships) {
         snapshot = ships;
     }
 
-    void publishMirrors(ShipMirror[] ships) {
+    public void publishMirrors(ShipMirror[] ships) {
         mirrors = ships;
     }
 
     /** A ship's light region area plus the shipyard chunks that actually contain its blocks. */
-    record ShipSnapshot(ViewArea area, LongOpenHashSet activeChunks) {}
+    public record ShipSnapshot(ViewArea area, LongOpenHashSet activeChunks) {}
 
     /** Receives one mirrored position; see {@link #forEachShipyardMirror}. */
     @FunctionalInterface
@@ -91,7 +89,7 @@ public final class VsCompat {
      * column-row property naming, so applying one is three dot products and never touches a VS or
      * JOML type — this class must stay loadable without Valkyrien Skies.
      */
-    record ShipMirror(long id, double shipyardMinX, double shipyardMinY, double shipyardMinZ,
+    public record ShipMirror(long id, double shipyardMinX, double shipyardMinY, double shipyardMinZ,
                       double shipyardMaxX, double shipyardMaxY, double shipyardMaxZ,
                       double worldMinX, double worldMinY, double worldMinZ,
                       double worldMaxX, double worldMaxY, double worldMaxZ,
@@ -226,10 +224,9 @@ public final class VsCompat {
 	public static double[] renderWorldToShip(Level level, long shipId) {
 		if (!available || !(level instanceof LevelAttachments attachments)) return null;
 		VsCompat compat = attachments.colorfullighting$getVSCompat();
-		if (compat == null) return null;
+		if (compat == null || compat.sableHandler == null) return null;
 		try {
-        // TODO(1.21.1): re-enable when VS2 / Sable physics compat is ported
-        return null;
+			return compat.sableHandler.renderWorldToShip(level, shipId);
 		} catch (RuntimeException | LinkageError e) {
 			return null;
 		}

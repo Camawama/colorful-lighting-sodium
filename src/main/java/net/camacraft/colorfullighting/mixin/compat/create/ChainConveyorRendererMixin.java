@@ -3,6 +3,7 @@ package net.camacraft.colorfullighting.mixin.compat.create;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.simibubi.create.content.kinetics.chainConveyor.ChainConveyorRenderer;
+import net.camacraft.colorfullighting.common.ColoredLightEngine;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
@@ -21,6 +22,9 @@ public class ChainConveyorRendererMixin {
         require = 0
     )
     private int colorfullighting$renderChains0(int original, @Local Level level, @Local(ordinal=0) BlockPos blockPos, @Local(ordinal=1) BlockPos tilePos) {
+        if (!ColoredLightEngine.isEnabled() || level == null) {
+            return original;
+        }
         return LevelRenderer.getLightColor(level, tilePos);
     }
 
@@ -34,6 +38,9 @@ public class ChainConveyorRendererMixin {
             require = 0
     )
     private int colorfullighting$renderChains1(int original, @Local Level level, @Local(ordinal=0) BlockPos blockPos, @Local(ordinal=1) BlockPos tilePos) {
+        if (!ColoredLightEngine.isEnabled() || level == null) {
+            return original;
+        }
         return LevelRenderer.getLightColor(level, tilePos.offset(blockPos));
     }
 }

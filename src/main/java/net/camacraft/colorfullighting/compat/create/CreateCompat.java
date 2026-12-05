@@ -19,7 +19,20 @@ public class CreateCompat {
     private static CreateCompat instance;
 
     public static void init() {
+        if (!hasClass("com.simibubi.create.foundation.virtualWorld.VirtualRenderWorld")
+                || !hasClass("net.createmod.ponder.api.level.PonderLevel")) {
+            return;
+        }
         instance = new CreateCompat();
+    }
+
+    private static boolean hasClass(String name) {
+        try {
+            Class.forName(name, false, CreateCompat.class.getClassLoader());
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     public static CreateCompat getInstance() {
