@@ -92,11 +92,12 @@ public final class EntityFluorescence {
         long frame = ShaderDynamicLights.frame();
         if (frame != activeFrame) {
             activeFrame = frame;
-            active = ENABLED && (provider != null || !fixedTextures.isEmpty()) && EntityBlacklight.patchedFragment() > 0
+            boolean shaderPack = net.camacraft.colorfullighting.compat.oculus.OculusCompat.isShaderPackInUse();
+            boolean irisUv = shaderPack && net.camacraft.colorfullighting.compat.oculus.IrisBlacklight.isActive();
+            active = ENABLED && (provider != null || !fixedTextures.isEmpty())
+                    && (irisUv || (!shaderPack && EntityBlacklight.patchedFragment() > 0))
                     && ColorfulLightingConfig.blacklight() && ColorfulLightingConfig.blacklightEntities()
-                    && (ShaderDynamicLights.ultravioletLightsThisFrame() || BlacklightField.shown() || ShipBlacklight.shown())
-                    // a shader pack draws entities with its own programs: nothing to look textures up for
-                    && !net.camacraft.colorfullighting.compat.oculus.OculusCompat.isShaderPackInUse();
+                    && (irisUv || ShaderDynamicLights.ultravioletLightsThisFrame() || BlacklightField.shown() || ShipBlacklight.shown());
             if (active && !fixedTextures.isEmpty()) {
                 for (Map.Entry<ResourceLocation, float[]> e : fixedTextures.entrySet()) mark(e.getKey(), e.getValue(), frame);
             }
@@ -146,13 +147,14 @@ public final class EntityFluorescence {
 
     /**
      * An entity program with the blacklight's part is bound for a draw and ultraviolet reaches it this frame: its glow
-     * uniforms follow the texture on the first unit. Render thread, from {@link EntityBlacklight#apply}.
+     * uniforms follow the texture on the first unit. Render thread, from {@link EntityBlacklight#apply} or Iris's
+     * {@code ExtendedShader#apply}.
      */
-    static void apply(int program) {
+    public static void apply(int program) {
         apply(program, false);
     }
 
-    static void apply(int program, boolean force) {
+    public static void apply(int program, boolean force) {
         float[] glow = NONE;
         if (active() && !MARKS.isEmpty()) {
             int texture = RenderSystem.getShaderTexture(0);
@@ -175,9 +177,15 @@ public final class EntityFluorescence {
     }
 
     /** A program was linked (or linked again under an old number): what was known of it is forgotten. */
-    static void forget(int program) {
+    public static void forget(int program) {
         LOCATIONS.remove(program);
         SENT.remove(program);
+    }
+
+    /** Drops cached uniform locations/state for all programs (e.g., on Iris shaderpack reload). */
+    public static void forgetAll() {
+        LOCATIONS.clear();
+        SENT.clear();
     }
 
     /** For tests and the blacklight command. */

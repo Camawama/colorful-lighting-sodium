@@ -60,7 +60,8 @@ import java.nio.charset.StandardCharsets;
 public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
     private static final String VERT_PATH = "/assets/colorful_lighting/shaders/dh/colorful_dh_terrain.vert";
     private static final String FRAG_PATH = "/assets/colorful_lighting/shaders/dh/colorful_dh_terrain.frag";
-    private static final int VERTEX_STRIDE_BYTES = 16;
+    private static final int VERTEX_STRIDE_16 = 16;
+    private static final int VERTEX_STRIDE_24 = 24;
     /** Well clear of unit 0, where DH binds the vanilla lightmap. */
     private static final int NEAR_VOLUME_TEXTURE_UNIT = 4;
     private static final int FAR_VOLUME_TEXTURE_UNIT = 5;
@@ -70,6 +71,10 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
     private volatile boolean failed;
     private int program;
     private int vao;
+    /** DH 3.4+ 24-byte vertex format VAO (includes offsetData @ 16 and uvNormal @ 20). */
+    private int offsetVao;
+    /** Whether the current frame uses DH 3.4+'s 24-byte offset vertex format. */
+    private boolean hasOffsetData;
     /**
      * GL 4.1 {@code glProgramUniform*} writes a uniform on OUR program regardless of which program
      * is bound, so the hot per-buffer paths skip the GL_CURRENT_PROGRAM query + glUseProgram guard
@@ -110,10 +115,11 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
     private int uClHasNormals;
     private int uClHalfTexel;
     private int uClNightVibrancy;
-    /** DH 3.2 textured LODs: DH binds its block atlas on this unit before our fillUniformData. */
+    /** DH 3.2+ textured LODs: DH binds its block atlas on this unit before draw (after fillUniformData on 3.4+). */
     private static final int BLOCK_ATLAS_TEXTURE_UNIT = 1;
     private int uClBlockAtlas;
     private int uClTexturedLods;
+    private int uClHasOffsetData;
 
     private final float[] matrixScratch = new float[16];
 
@@ -178,7 +184,7 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
         try {
             if (boundThisPass && passEvents && !BIND_EACH_BUFFER) return;
             useProgram();
-            GL30.glBindVertexArray(vao);
+            GL30.glBindVertexArray(hasOffsetData && offsetVao != 0 ? offsetVao : vao);
             boundThisPass = true;
         } catch (Throwable t) {
             fail("bind", t);
@@ -200,20 +206,28 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
     public void bindVertexBuffer(int vbo) {
         if (!ensureInitialized()) return;
         try {
+            boolean useOffset = hasOffsetData && offsetVao != 0;
+            int stride = useOffset ? VERTEX_STRIDE_24 : VERTEX_STRIDE_16;
             if (attribBinding) {
                 // the layout lives on our vertex array (init); only the buffer changes
-                GL43.glBindVertexBuffer(0, vbo, 0, VERTEX_STRIDE_BYTES);
+                GL43.glBindVertexBuffer(0, vbo, 0, stride);
                 return;
             }
             // Pointer state is per-buffer in core GL, so respecify on every buffer like DH's
             // pre-GL43 path does. Our VAO is bound (bind() ran earlier in DH's draw loop).
             GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
-            GL30.glVertexAttribIPointer(0, 4, GL11.GL_UNSIGNED_SHORT, VERTEX_STRIDE_BYTES, 0);
-            GL20.glVertexAttribPointer(1, 4, GL11.GL_UNSIGNED_BYTE, true, VERTEX_STRIDE_BYTES, 8);
-            if (DhCompatImpl.isTexturedLodContract()) {
-                // DH 3.2: the third attribute (bytes 12-15, unused padding in 3.1.2) carries
+            GL30.glVertexAttribIPointer(0, 4, GL11.GL_UNSIGNED_SHORT, stride, 0);
+            GL20.glVertexAttribPointer(1, 4, GL11.GL_UNSIGNED_BYTE, true, stride, 8);
+            if (DhCompatImpl.isTexturedLodContract() || useOffset) {
+                // DH 3.2+: the third attribute (bytes 12-15, unused padding in 3.1.2) carries
                 // irisData — y = face normal index, zw = block texture tile id.
-                GL30.glVertexAttribIPointer(2, 4, GL11.GL_UNSIGNED_BYTE, VERTEX_STRIDE_BYTES, 12);
+                GL30.glVertexAttribIPointer(2, 4, GL11.GL_UNSIGNED_BYTE, stride, 12);
+            }
+            if (useOffset) {
+                // DH 3.4+: bytes 16-19 carry offsetData (sub-block offset + model flags),
+                // bytes 20-23 carry uvNormal (model texture UV + normal).
+                GL30.glVertexAttribIPointer(3, 4, GL11.GL_UNSIGNED_BYTE, stride, 16);
+                GL30.glVertexAttribIPointer(4, 4, GL11.GL_UNSIGNED_BYTE, stride, 20);
             }
         } catch (Throwable t) {
             fail("bindVertexBuffer", t);
@@ -265,6 +279,7 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
             // Keep the colour volume fresh; internally throttled, usually a no-op.
             Vec3 camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
             DhColorVolume volume = DhCompat.getOrCreateVolume();
+            if (volume == null) return;
             volume.update(DhCompat.getActiveCache(), camera.x, camera.y, camera.z);
 
             DhApiMat4f combined = new DhApiMat4f(param.dhProjectionMatrix);
@@ -324,20 +339,38 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
                     DhColorVolume.FAR_BLOCKS_PER_TEXEL * 0.5f, DhColorVolume.ULTRA_BLOCKS_PER_TEXEL * 0.5f);
             uniform1f(uClNightVibrancy, nightVibrancy());
 
-            // DH 3.2 textured LODs: only sample the atlas when DH's config wants it AND DH's
-            // meta renderer actually bound an atlas on unit 1 this pass (it skips the bind when
-            // the feature is off or shaders are active, leaving the unit's binding arbitrary).
+            // DH 3.4+ switches between 24-byte offset vertices (normal GL) and 16-byte vertices
+            // (Iris shaderpacks / older DH). Update our active VAO selection and uniform per pass.
+            hasOffsetData = DhCompatImpl.isOffsetVertexContract() && detectOffsetVertexFormat(param);
+            if (uClHasOffsetData >= 0) uniform1i(uClHasOffsetData, hasOffsetData ? 1 : 0);
+
+            // DH 3.2+ textured LODs: only sample the atlas when DH's config wants it AND DH's
+            // block atlas is active (DH 3.2/3.3 bind unit 1 before fillUniformData; DH 3.4 binds
+            // GlBlockTextureAtlas right after setGLState/fillUniformData and unbinds in cleanup).
             boolean textured = DhCompatImpl.texturedLodsEnabled();
             if (textured) {
                 GL13.glActiveTexture(GL13.GL_TEXTURE0 + BLOCK_ATLAS_TEXTURE_UNIT);
-                textured = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D) != 0;
+                boolean boundNow = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D) != 0;
                 GL13.glActiveTexture(GL13.GL_TEXTURE0);
+                textured = boundNow || DhCompatImpl.isBlockAtlasReady();
             }
             uniform1i(uClTexturedLods, textured ? 1 : 0);
             uniform1i(uClBlockAtlas, BLOCK_ATLAS_TEXTURE_UNIT);
         } catch (Throwable t) {
             fail("fillUniformData", t);
         }
+    }
+
+    private static boolean detectOffsetVertexFormat(DhApiRenderParam param) {
+        try {
+            if (param != null && param.renderDefinition != null) {
+                return param.renderDefinition.getTerrainVertexFormat()
+                        == com.seibel.distanthorizons.api.enums.rendering.EDhApiTerrainVertexFormat.POS_META_COLOR_MATERIAL_NORMAL_TEXTURE_OFFSET;
+            }
+        } catch (LinkageError ignored) {
+            // Older DH 3.x API without renderDefinition / EDhApiTerrainVertexFormat
+        }
+        return false;
     }
 
     /** The level the cached value is for, by identity (no reference kept to a level that was left). */
@@ -356,7 +389,7 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
         long tick = level.getGameTime();
         int id = System.identityHashCode(level);
         if (id == vibrancyLevel && tick == vibrancyTick) return vibrancyValue;
-        float night = level.getStarBrightness(Minecraft.getInstance().getFrameTime());
+        float night = level.getStarBrightness(Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false));
         float vibrancy = night * net.camacraft.colorfullighting.common.Config.getMoonVibrancy(level.getMoonPhase());
         vibrancyValue = Math.max(0.0f, Math.min(1.0f, vibrancy));
         vibrancyLevel = id;
@@ -370,10 +403,12 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
         try {
             if (program != 0) GL20.glDeleteProgram(program);
             if (vao != 0) GL30.glDeleteVertexArrays(vao);
+            if (offsetVao != 0) GL30.glDeleteVertexArrays(offsetVao);
         } catch (Throwable ignored) {
         }
         program = 0;
         vao = 0;
+        offsetVao = 0;
         initialized = false;
     }
 
@@ -400,11 +435,18 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
         if (!dsaUniforms) {
             ColorfulLighting.LOGGER.info("[DH override] GL 4.1 not available, using bound-program uniform updates");
         }
-        int vert = compileShader(GL20.GL_VERTEX_SHADER, readResource(VERT_PATH), VERT_PATH);
+        boolean offsetContract = DhCompatImpl.isOffsetVertexContract();
+        String vertSource = readResource(VERT_PATH);
+        String fragSource = readResource(FRAG_PATH);
+        if (offsetContract) {
+            vertSource = patchVertForOffsetData(vertSource);
+            fragSource = patchFragForModelUv(fragSource);
+        }
+        int vert = compileShader(GL20.GL_VERTEX_SHADER, vertSource, VERT_PATH);
         int frag;
         try {
-            frag = compileShader(GL20.GL_FRAGMENT_SHADER, readResource(FRAG_PATH), FRAG_PATH);
-        } catch (RuntimeException | IOException e) {
+            frag = compileShader(GL20.GL_FRAGMENT_SHADER, fragSource, FRAG_PATH);
+        } catch (RuntimeException e) {
             GL20.glDeleteShader(vert);
             throw e;
         }
@@ -416,6 +458,10 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
         GL20.glBindAttribLocation(program, 0, "vPosition");
         GL20.glBindAttribLocation(program, 1, "color");
         GL20.glBindAttribLocation(program, 2, "irisData");
+        if (offsetContract) {
+            GL20.glBindAttribLocation(program, 3, "offsetData");
+            GL20.glBindAttribLocation(program, 4, "uvNormal");
+        }
         GL20.glLinkProgram(program);
         GL20.glDetachShader(program, vert);
         GL20.glDetachShader(program, frag);
@@ -452,29 +498,140 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
         uClNightVibrancy = GL20.glGetUniformLocation(program, "uClNightVibrancy");
         uClBlockAtlas = GL20.glGetUniformLocation(program, "uClBlockAtlas");
         uClTexturedLods = GL20.glGetUniformLocation(program, "uClTexturedLods");
+        uClHasOffsetData = GL20.glGetUniformLocation(program, "uClHasOffsetData");
 
-        vao = GL30.glGenVertexArrays();
-        GL30.glBindVertexArray(vao);
+        attribBinding = ATTRIB_BINDING && GL.getCapabilities().OpenGL43;
+        vao = createTerrainVao(DhCompatImpl.isTexturedLodContract(), false);
+        if (offsetContract) {
+            offsetVao = createTerrainVao(true, true);
+            hasOffsetData = true;
+        }
+    }
+
+    private int createTerrainVao(boolean withIrisData, boolean withOffsetData) {
+        int id = GL30.glGenVertexArrays();
+        GL30.glBindVertexArray(id);
         GL20.glEnableVertexAttribArray(0);
         GL20.glEnableVertexAttribArray(1);
-        // Under 3.1.2 the array stays disabled: the bytes at offset 12 are unused padding, and
+        // Under 3.1.2 the third array stays disabled: bytes 12-15 are unused padding, and
         // the shader's tile path is gated off by uClTexturedLods anyway.
-        if (DhCompatImpl.isTexturedLodContract()) {
+        if (withIrisData) {
             GL20.glEnableVertexAttribArray(2);
         }
-        attribBinding = ATTRIB_BINDING && GL.getCapabilities().OpenGL43;
+        if (withOffsetData) {
+            GL20.glEnableVertexAttribArray(3);
+            GL20.glEnableVertexAttribArray(4);
+        }
         if (attribBinding) {
             // the same layout as bindVertexBuffer's pointers, read from binding point 0
             GL43.glVertexAttribIFormat(0, 4, GL11.GL_UNSIGNED_SHORT, 0);
             GL43.glVertexAttribBinding(0, 0);
             GL43.glVertexAttribFormat(1, 4, GL11.GL_UNSIGNED_BYTE, true, 8);
             GL43.glVertexAttribBinding(1, 0);
-            if (DhCompatImpl.isTexturedLodContract()) {
+            if (withIrisData) {
                 GL43.glVertexAttribIFormat(2, 4, GL11.GL_UNSIGNED_BYTE, 12);
                 GL43.glVertexAttribBinding(2, 0);
             }
+            if (withOffsetData) {
+                GL43.glVertexAttribIFormat(3, 4, GL11.GL_UNSIGNED_BYTE, 16);
+                GL43.glVertexAttribBinding(3, 0);
+                GL43.glVertexAttribIFormat(4, 4, GL11.GL_UNSIGNED_BYTE, 20);
+                GL43.glVertexAttribBinding(4, 0);
+            }
         }
         GL30.glBindVertexArray(0);
+        return id;
+    }
+
+    /**
+     * Adapts our DH 3.1/3.2 terrain vertex shader for DH 3.4+'s optional 24-byte vertex format
+     * ({@code POS_META_COLOR_MATERIAL_NORMAL_TEXTURE_OFFSET}): decodes {@code offsetData} sub-block
+     * offsets, signed model coordinates, flat-model pull, and {@code uvNormal} model UVs when
+     * {@code uClHasOffsetData != 0}.
+     */
+    private static String patchVertForOffsetData(String src) {
+        String s = src.replace("\r\n", "\n");
+        s = s.replace(
+                "in uvec4 irisData;",
+                "in uvec4 irisData;\nin uvec4 offsetData;\nin uvec4 uvNormal;");
+        s = s.replace(
+                "flat out uint vTextureTileId;",
+                "flat out uint vTextureTileId;\nout vec2 vModelUv;\nflat out uint vUsesModelUv;");
+        s = s.replace(
+                "uniform float uMircoOffset;",
+                "uniform float uMircoOffset;\nuniform int uClHasOffsetData;");
+        s = s.replace(
+                "    vertexWorldPos = vec3(vPosition.xyz) + uModelOffset;\n"
+                        + "    vertexYPos = float(vPosition.y) + uWorldYOffset;",
+                "    vec3 position = vec3(vPosition.xyz);\n"
+                        + "    vModelUv = vec2(0.0);\n"
+                        + "    vUsesModelUv = 0u;\n"
+                        + "    if (uClHasOffsetData != 0)\n"
+                        + "    {\n"
+                        + "        position += vec3(offsetData.xyz) / 256.0;\n"
+                        + "        if ((offsetData.w & 1u) != 0u)\n"
+                        + "        {\n"
+                        + "            position -= vec3(greaterThan(vPosition.xyz, uvec3(32767u))) * 65536.0;\n"
+                        + "        }\n"
+                        + "        vModelUv = vec2(uvNormal.xy) / 255.0;\n"
+                        + "        vUsesModelUv = offsetData.w & 1u;\n"
+                        + "    }\n"
+                        + "    vertexWorldPos = position + uModelOffset;\n"
+                        + "    vertexYPos = position.y + uWorldYOffset;");
+        s = s.replace(
+                "    vBlockPos = vec3(vPosition.xyz);",
+                "    vBlockPos = position;");
+        s = s.replace(
+                "    gl_Position = uCombinedMatrix * vec4(vertexWorldPos, 1.0);",
+                "    if (uClHasOffsetData != 0 && (offsetData.w & 2u) != 0u)\n"
+                        + "    {\n"
+                        + "        vertexWorldPos *= 1.0 - 0.001;\n"
+                        + "    }\n"
+                        + "    gl_Position = uCombinedMatrix * vec4(vertexWorldPos, 1.0);");
+        return s;
+    }
+
+    /**
+     * Adapts our DH 3.1/3.2 terrain fragment shader for DH 3.4+'s model texture UVs, alpha-cutout
+     * discard on model quads, and continuous mip-mapped atlas sampling ({@code textureGrad}).
+     */
+    private static String patchFragForModelUv(String src) {
+        String s = src.replace("\r\n", "\n");
+        s = s.replace(
+                "flat in uint vTextureTileId;",
+                "flat in uint vTextureTileId;\nin vec2 vModelUv;\nflat in uint vUsesModelUv;");
+        s = s.replace(
+                "    vec3 pos = fract(vBlockPos);",
+                "    vec3 pos = vBlockPos;");
+        s = s.replace(
+                "    if (uClTexturedLods != 0 && vTextureTileId != 0u)\n"
+                        + "    {\n"
+                        + "        ivec2 tileOrigin = ivec2(int(vTextureTileId % 256u), int(vTextureTileId / 256u)) * 16;\n"
+                        + "        ivec2 texelPos = tileOrigin + ivec2(clamp(blockFaceUv() * 16.0, 0.0, 15.0));\n"
+                        + "        vec4 tile = texelFetch(uClBlockAtlas, texelPos, 0);\n"
+                        + "        vec3 clampedColor = clamp(fragColor.rgb * (tile.rgb * 2.0), 0.0, 1.0);\n"
+                        + "        fragColor.rgb = mix(fragColor.rgb, clampedColor, tile.a);\n"
+                        + "    }",
+                "    if (uClTexturedLods != 0 && vTextureTileId != 0u)\n"
+                        + "    {\n"
+                        + "        ivec2 atlasSize = textureSize(uClBlockAtlas, 0);\n"
+                        + "        if (atlasSize.x > 0 && atlasSize.y > 0)\n"
+                        + "        {\n"
+                        + "            vec2 tileOrigin = vec2(float(vTextureTileId % 256u), float(vTextureTileId / 256u)) * 16.0;\n"
+                        + "            vec2 faceUv = (vUsesModelUv != 0u) ? min(vModelUv, vec2(0.999)) : blockFaceUv();\n"
+                        + "            vec2 tileScale = 16.0 / vec2(atlasSize);\n"
+                        + "            vec2 uv = tileOrigin / vec2(atlasSize) + fract(faceUv) * tileScale;\n"
+                        + "            vec4 tile = textureGrad(uClBlockAtlas, uv, dFdx(faceUv) * tileScale, dFdy(faceUv) * tileScale);\n"
+                        + "            if (vUsesModelUv != 0u\n"
+                        + "                && texelFetch(uClBlockAtlas, ivec2(tileOrigin + clamp(fract(faceUv) * 16.0, 0.0, 15.0)), 0).a == 0.0)\n"
+                        + "            {\n"
+                        + "                discard;\n"
+                        + "            }\n"
+                        + "            vec3 clampedColor = clamp(fragColor.rgb * (tile.rgb * 2.0), 0.0, 1.0);\n"
+                        + "            fragColor.rgb = mix(fragColor.rgb, clampedColor, tile.a);\n"
+                        + "        }\n"
+                        + "    }");
+        return s;
     }
 
     private static int compileShader(int type, String source, String name) {

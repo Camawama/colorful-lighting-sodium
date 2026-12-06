@@ -225,9 +225,9 @@ public class ClientEventListener {
                         )
                         .then(Commands.literal("patchshader")
 		                        .then(
-				                        Commands.argument("shader_pack", StringArgumentType.string())
+				                        Commands.argument("shader_pack", new net.camacraft.colorfullighting.compat.oculus.cmd.PackArgumentType())
 				                        .executes(context -> {
-					                        String packName = StringArgumentType.getString(context, "shader_pack");
+					                        String packName = context.getArgument("shader_pack", net.camacraft.colorfullighting.compat.oculus.cmd.ShaderPackName.class).getName();
 											
 					                        context.getSource().sendSuccess(() -> Component.literal("Patching shaderpacks for Colorful Lighting..."), false);
 					                        ShaderpackAutoPatcher.runAsync(packName, message -> {

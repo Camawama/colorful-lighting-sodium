@@ -59,24 +59,20 @@ sourceSets.main {
         srcDir 'src/generated/resources'
     }
     java {
-        // Phase 1 NeoForge 1.21.1 port (core engine + vanilla renderer):
-        // Temporarily exclude remaining 1.20.1 third-party compat implementations that haven't been ported yet.
-        exclude 'net/camacraft/colorfullighting/compat/distanthorizons/DhCompatImpl.java'
-        exclude 'net/camacraft/colorfullighting/compat/distanthorizons/DhTerrainColorShaderProgram.java'
+        // Remaining 1.20.1-only or legacy compat files excluded on NeoForge 1.21.1:
+        // - hbm: HBM Modernized is 1.20.1-only
+        // - valkyrienskies: VsCompatImpl awaits official VS2 1.21.1 NeoForge (Sable fills physics sublevels)
+        // - nvidium: legacy 1.20.1 Sodium 0.5 Nvidium/Acedium mixins
+        // - sodium/** & EmberbiumFadeInProgram: legacy Sodium 0.5/Embeddium (replaced by mixin/compat/sodium06/)
+        // - IrisChunkRendererMixin & ProgramMixin: legacy 1.20.1 Oculus (replaced by Iris 1.8 mixins)
         exclude 'net/camacraft/colorfullighting/compat/hbm/**'
-        exclude 'net/camacraft/colorfullighting/compat/oculus/cmd/PackArgumentType.java'
         exclude 'net/camacraft/colorfullighting/compat/sodium/EmberbiumFadeInProgram.java'
         exclude 'net/camacraft/colorfullighting/compat/valkyrienskies/VsCompatImpl.java'
-        exclude 'net/camacraft/colorfullighting/compat/xaero/worldmap/WorldMapColors.java'
-        exclude 'net/camacraft/colorfullighting/compat/xaero/worldmap/WorldMapColorTextures.java'
-        exclude 'net/camacraft/colorfullighting/mixin/compat/flopper/**'
         exclude 'net/camacraft/colorfullighting/mixin/compat/hbm/**'
         exclude 'net/camacraft/colorfullighting/mixin/compat/iris/IrisChunkRendererMixin.java'
         exclude 'net/camacraft/colorfullighting/mixin/compat/iris/ProgramMixin.java'
         exclude 'net/camacraft/colorfullighting/mixin/compat/nvidium/**'
-        // Exclude legacy 1.20.1 Embeddium/Emberbium/Sodium 0.5 mixins; Phase 2 uses mixin/compat/sodium06/
         exclude 'net/camacraft/colorfullighting/mixin/compat/sodium/**'
-        exclude 'net/camacraft/colorfullighting/mixin/compat/xaero/**'
     }
 }
 
@@ -103,6 +99,7 @@ configurations {
     createMod { transitive = false }
     sableMod { transitive = false }
     aeronauticsMod { transitive = false }
+    xaeroWorldMapMod { transitive = false }
 }
 
 def propBool = { String name ->
@@ -121,10 +118,11 @@ def glslTransformerExtractedJar = layout.buildDirectory.file('extracted-deps/gls
 def flywheelExtractedJar = layout.buildDirectory.file('extracted-deps/flywheel-neoforge-1.21.1-1.0.6.jar')
 def ponderExtractedJar = layout.buildDirectory.file('extracted-deps/ponder-neoforge-1.0.82+mc1.21.1.jar')
 def sableCompanionExtractedJar = layout.buildDirectory.file('extracted-deps/sable-companion-common-1.21.1-1.6.0.jar')
+def xaeroLibExtractedJar = layout.buildDirectory.file('extracted-deps/xaerolib-neoforge-1.21.1-1.7.3.jar')
 
 def extractCompatJars = tasks.register('extractCompatJars') {
-    inputs.files(configurations.sodiumMod, configurations.irisMod, configurations.createMod, configurations.sableMod)
-    outputs.files(sodiumExtractedModJar, glslTransformerExtractedJar, flywheelExtractedJar, ponderExtractedJar, sableCompanionExtractedJar)
+    inputs.files(configurations.sodiumMod, configurations.irisMod, configurations.createMod, configurations.sableMod, configurations.xaeroWorldMapMod)
+    outputs.files(sodiumExtractedModJar, glslTransformerExtractedJar, flywheelExtractedJar, ponderExtractedJar, sableCompanionExtractedJar, xaeroLibExtractedJar)
     doLast {
         def extractNested = { File outerJar, Closure<Boolean> matcher, File outFile, boolean fallbackCopy ->
             outFile.parentFile.mkdirs()
@@ -171,6 +169,12 @@ def extractCompatJars = tasks.register('extractCompatJars') {
                 configurations.sableMod.singleFile,
                 { String n -> n.startsWith('META-INF/jarjar/sable-companion-') && n.endsWith('.jar') },
                 sableCompanionExtractedJar.get().asFile,
+                false
+        )
+        extractNested(
+                configurations.xaeroWorldMapMod.singleFile,
+                { String n -> n.startsWith('META-INF/jarjar/xaerolib-') && n.endsWith('.jar') },
+                xaeroLibExtractedJar.get().asFile,
                 false
         )
     }
@@ -224,10 +228,14 @@ dependencies {
     createMod 'maven.modrinth:create:UjX6dr61'
     sableMod 'maven.modrinth:sable:fg9dTRz9'
     aeronauticsMod 'maven.modrinth:create-aeronautics:demX2roU'
+    xaeroWorldMapMod 'maven.modrinth:xaeros-world-map:SnQ4SoDe'
 
     compileOnly('maven.modrinth:iris:KduFYu4t') { transitive = false }
     compileOnly('maven.modrinth:create:UjX6dr61') { transitive = false }
     compileOnly('maven.modrinth:sable:fg9dTRz9') { transitive = false }
+    compileOnly('maven.modrinth:distanthorizons:NDESCE0g') { transitive = false }
+    compileOnly('maven.modrinth:xaeros-world-map:SnQ4SoDe') { transitive = false }
+    compileOnly('maven.modrinth:xaeros-minimap:irjR7dHk') { transitive = false }
     compileOnly files(extractCompatJars)
 }
 

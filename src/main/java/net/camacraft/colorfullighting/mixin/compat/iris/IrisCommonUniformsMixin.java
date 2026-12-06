@@ -1,6 +1,8 @@
 package net.camacraft.colorfullighting.mixin.compat.iris;
 
 import net.camacraft.colorfullighting.common.Config;
+import net.camacraft.colorfullighting.compat.oculus.IrisBlacklight;
+import net.irisshaders.iris.gl.uniform.FloatSupplier;
 import net.irisshaders.iris.gl.uniform.UniformHolder;
 import net.irisshaders.iris.gl.uniform.UniformUpdateFrequency;
 import net.irisshaders.iris.shaderpack.properties.PackDirectives;
@@ -48,5 +50,14 @@ public abstract class IrisCommonUniformsMixin {
             float wash = (0.15f + 0.85f * dayF) * 3.0f * (1.0f - starRaw * starRaw * 0.5f * moonVib);
             return Math.max(0.0f, Math.min(1.0f, wash));
         });
+
+        // UV Blacklight Fluorescence per-frame uniforms (explicit FloatSupplier casts avoid DoubleSupplier overload ambiguity)
+        uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "cl_uvStrength", (FloatSupplier) IrisBlacklight::uvStrength);
+        uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "cl_uvEntityScale", (FloatSupplier) IrisBlacklight::uvEntityScale);
+        uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "cl_uvField", IrisBlacklight::uvField);
+        uniforms.uniform3f(UniformUpdateFrequency.PER_FRAME, "cl_uvFieldOrigin", IrisBlacklight::uvFieldOrigin);
+        uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "cl_uvFieldSize", (FloatSupplier) IrisBlacklight::uvFieldSize);
+        uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "cl_uvShips", IrisBlacklight::uvShips);
+        uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "cl_dynCount", IrisBlacklight::dynCount);
     }
 }

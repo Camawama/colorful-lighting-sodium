@@ -458,8 +458,87 @@ public final class ShaderDynamicLights {
         }
     }
 
-    private static long uvFrame = -1;
+    private static long uvFrame = -2;
     private static boolean uvFieldThisFrame;
+    private static long irisUvFrame = -2;
+    private static int irisUvCount;
+
+    /**
+     * Gathers ONLY UV-flagged external dynamic lights ({@code l[14] >= 0.5}) for Iris shaderpacks,
+     * even while {@link DynamicLightsCompat#externalMeshLighting()} is true (since visible light is
+     * baked into meshes under Iris, whereas ultraviolet fluorescence must be evaluated per-fragment).
+     * Packs them compactly in the same layout as {@code cl_dynPos/Color/Dir} so fragment loops only
+     * visit active UV lights. Render thread.
+     */
+    public static int prepareUvForIris(float[] posOut, float[] colorOut, float[] dirOut, int[] uvBitsOut) {
+        uvBitsOut[0] = 0;
+        uvBitsOut[1] = 0;
+        Minecraft mc = Minecraft.getInstance();
+        ClientLevel level = mc.level;
+        if (level == null || !net.camacraft.colorfullighting.common.ColorfulLightingConfig.blacklight()
+                || !DynamicLightsCompat.hasExternalProviders()) {
+            irisUvFrame = frameCounter;
+            irisUvCount = 0;
+            return 0;
+        }
+        float partialTick = mc.getTimer().getGameTimeDeltaPartialTick(false);
+        Vec3 cam = mc.gameRenderer.getMainCamera().getPosition();
+        List<DynamicLightsCompat.FrameLight> lights = DynamicLightsCompat.externalLightsForFrame(level, partialTick);
+        if (lights.isEmpty()) {
+            irisUvFrame = frameCounter;
+            irisUvCount = 0;
+            return 0;
+        }
+        List<DynamicLightsCompat.FrameLight> uvNear = new ArrayList<>();
+        double maxD2 = (double) maxDistance * maxDistance;
+        for (DynamicLightsCompat.FrameLight fl : lights) {
+            float[] l = fl.v();
+            if (l.length <= 14 || l[14] < 0.5f) continue;
+            double dx = l[0] - cam.x, dy = l[1] - cam.y, dz = l[2] - cam.z;
+            double d2 = dx * dx + dy * dy + dz * dz;
+            double reach = l[7] + 1.0;
+            if (d2 - reach * reach > maxD2) continue;
+            uvNear.add(fl);
+        }
+        if (uvNear.isEmpty()) {
+            irisUvFrame = frameCounter;
+            irisUvCount = 0;
+            return 0;
+        }
+        uvNear.sort((a, b) -> Double.compare(dist2(a.v(), cam), dist2(b.v(), cam)));
+        int limit = Math.min(Math.min(maxLights, MAX_LIGHTS), posOut.length / 4);
+        int n = Math.min(limit, uvNear.size());
+        int bits0 = 0, bits1 = 0;
+        for (int i = 0; i < n; i++) {
+            float[] l = uvNear.get(i).v();
+            int o = i * 4;
+            posOut[o] = (float) (l[0] - cam.x);
+            posOut[o + 1] = (float) (l[1] - cam.y);
+            posOut[o + 2] = (float) (l[2] - cam.z);
+            posOut[o + 3] = Math.min(MAX_LEVEL, l[3]) + (l[13] >= 0.5f ? 32f : 0f);
+            colorOut[o] = l[4];
+            colorOut[o + 1] = l[5];
+            colorOut[o + 2] = l[6];
+            colorOut[o + 3] = Math.max(1f, l[7]);
+            dirOut[o] = l[8];
+            dirOut[o + 1] = l[9];
+            dirOut[o + 2] = l[10];
+            dirOut[o + 3] = l[11] < 1f ? l[11] : 1f;
+            if (i < 32) bits0 |= 1 << i;
+            else bits1 |= 1 << (i - 32);
+        }
+        uvBitsOut[0] = bits0;
+        uvBitsOut[1] = bits1;
+        irisUvFrame = frameCounter;
+        irisUvCount = n;
+        return n;
+    }
+
+    /** Records Iris UV field sampling state for diagnostics and tests. */
+    public static void recordIrisUvField(boolean hasField) {
+        uvFrame = frameCounter;
+        uvFieldThisFrame = hasField;
+    }
 
     /**
      * For the bloom: the frame's blacklights, nearest of each kind first, at most {@code max}. Four floats a light into each
@@ -486,12 +565,15 @@ public final class ShaderDynamicLights {
 
     /** Whether any of this frame's dynamic lights is ultraviolet (the arrays are built for the frame if not yet done). Render thread. */
     public static boolean ultravioletLightsThisFrame() {
-        return prepare() && (uvBits0 | uvBits1) != 0;
+        return (irisUvFrame >= 0 && frameCounter - irisUvFrame <= 1 && irisUvCount > 0)
+                || (prepare() && (uvBits0 | uvBits1) != 0);
     }
 
     /** For tests: the blacklights among the lights uploaded this frame. */
     public static int blacklightsThisFrame() {
-        return Integer.bitCount(uvBits0) + Integer.bitCount(uvBits1);
+        return (irisUvFrame >= 0 && frameCounter - irisUvFrame <= 1)
+                ? irisUvCount
+                : (Integer.bitCount(uvBits0) + Integer.bitCount(uvBits1));
     }
 
     /** For tests: whether the terrain read the blacklight field this frame. */

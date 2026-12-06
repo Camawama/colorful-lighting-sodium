@@ -34,30 +34,63 @@ public final class FramedCamo {
 
     private static final boolean LOADED = ModList.get() != null && ModList.get().isLoaded("framedblocks");
     @Nullable private static final Class<?> FRAMED_BLOCK = LOADED ? load("xfacthd.framedblocks.api.block.IFramedBlock") : null;
-    @Nullable private static final Class<?> FRAMED_BE = LOADED ? load("xfacthd.framedblocks.api.block.FramedBlockEntity") : null;
+    @Nullable private static final Class<?> FRAMED_BE = LOADED ? firstLoaded(
+            "xfacthd.framedblocks.api.block.blockentity.FramedBlockEntity",
+            "xfacthd.framedblocks.api.block.FramedBlockEntity") : null;
+    @Nullable private static final Class<?> FRAMED_DOUBLE_BE = LOADED
+            ? load("xfacthd.framedblocks.api.block.blockentity.IFramedDoubleBlockEntity") : null;
     @Nullable private static final MethodHandle GET_CAMO;
+    @Nullable private static final MethodHandle GET_CAMO_TWO;
     @Nullable private static final MethodHandle IS_EMPTY;
+    @Nullable private static final MethodHandle GET_CONTENT;
+    @Nullable private static final MethodHandle GET_AS_BLOCK_STATE;
     @Nullable private static final MethodHandle GET_STATE;
     /** Per block: is it a framed block. Blocks are few and fixed after registration, so the map stays small. */
     private static final Map<Block, Boolean> FRAMED = new ConcurrentHashMap<>();
 
     static {
-        MethodHandle getCamo = null, isEmpty = null, getState = null;
+        MethodHandle getCamo = null, getCamoTwo = null, isEmpty = null, getContent = null, getAsBlockState = null, getState = null;
         if (FRAMED_BE != null) {
             try {
                 Class<?> container = Class.forName("xfacthd.framedblocks.api.camo.CamoContainer");
                 MethodHandles.Lookup lookup = MethodHandles.publicLookup();
                 getCamo = lookup.findVirtual(FRAMED_BE, "getCamo", MethodType.methodType(container));
                 isEmpty = lookup.findVirtual(container, "isEmpty", MethodType.methodType(boolean.class));
-                getState = lookup.findVirtual(container, "getState", MethodType.methodType(BlockState.class));
+                Class<?> content = load("xfacthd.framedblocks.api.camo.CamoContent");
+                if (content != null) {
+                    // FramedBlocks 10+ (1.21.1): CamoContainer#getContent() -> CamoContent#getAsBlockState()
+                    getContent = lookup.findVirtual(container, "getContent", MethodType.methodType(content));
+                    getAsBlockState = lookup.findVirtual(content, "getAsBlockState", MethodType.methodType(BlockState.class));
+                } else {
+                    // Legacy fallback (FramedBlocks < 10): CamoContainer#getState()
+                    getState = lookup.findVirtual(container, "getState", MethodType.methodType(BlockState.class));
+                }
+                if (FRAMED_DOUBLE_BE != null) {
+                    try {
+                        getCamoTwo = lookup.findVirtual(FRAMED_DOUBLE_BE, "getCamoTwo", MethodType.methodType(container));
+                    } catch (ReflectiveOperationException ignored) {
+                    }
+                }
             } catch (ReflectiveOperationException | RuntimeException e) {
                 net.camacraft.colorfullighting.ColorfulLighting.LOGGER.warn("Framed Blocks is loaded but its camo can't be read; framed blocks light as their frame", e);
-                getCamo = isEmpty = getState = null;
+                getCamo = getCamoTwo = isEmpty = getContent = getAsBlockState = getState = null;
             }
         }
         GET_CAMO = getCamo;
+        GET_CAMO_TWO = getCamoTwo;
         IS_EMPTY = isEmpty;
+        GET_CONTENT = getContent;
+        GET_AS_BLOCK_STATE = getAsBlockState;
         GET_STATE = getState;
+    }
+
+    @Nullable
+    private static Class<?> firstLoaded(String... names) {
+        for (String name : names) {
+            Class<?> cls = load(name);
+            if (cls != null) return cls;
+        }
+        return null;
     }
 
     @Nullable
@@ -81,6 +114,22 @@ public final class FramedCamo {
         return known;
     }
 
+    @Nullable
+    private static BlockState extractState(@Nullable Object camo) throws Throwable {
+        if (camo == null || (boolean) IS_EMPTY.invoke(camo)) return null;
+        BlockState camoState;
+        if (GET_CONTENT != null && GET_AS_BLOCK_STATE != null) {
+            Object content = GET_CONTENT.invoke(camo);
+            if (content == null) return null;
+            camoState = (BlockState) GET_AS_BLOCK_STATE.invoke(content);
+        } else if (GET_STATE != null) {
+            camoState = (BlockState) GET_STATE.invoke(camo);
+        } else {
+            return null;
+        }
+        return camoState == null || camoState.isAir() ? null : camoState;
+    }
+
     /** The camo of the framed block at {@code pos}, or null: not a framed block, an empty frame, no block entity (yet), or unreadable. */
     @Nullable
     public static BlockState camo(@Nullable BlockGetter level, BlockPos pos, BlockState state) {
@@ -88,10 +137,12 @@ public final class FramedCamo {
         try {
             BlockEntity be = level.getBlockEntity(pos);
             if (be == null || !FRAMED_BE.isInstance(be)) return null;
-            Object camo = GET_CAMO.invoke(be);
-            if (camo == null || (boolean) IS_EMPTY.invoke(camo)) return null;
-            BlockState camoState = (BlockState) GET_STATE.invoke(camo);
-            return camoState == null || camoState.isAir() ? null : camoState;
+            BlockState camoState = extractState(GET_CAMO.invoke(be));
+            if (camoState != null) return camoState;
+            if (GET_CAMO_TWO != null && FRAMED_DOUBLE_BE != null && FRAMED_DOUBLE_BE.isInstance(be)) {
+                return extractState(GET_CAMO_TWO.invoke(be));
+            }
+            return null;
         } catch (Throwable t) {
             return null;
         }

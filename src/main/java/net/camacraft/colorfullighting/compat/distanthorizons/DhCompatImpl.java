@@ -101,15 +101,19 @@ final class DhCompatImpl {
 
     /** Set when DH ships the 3.2.0+ terrain shader (irisData attribute + block texture atlas). */
     private static volatile boolean texturedLodContract;
+    /** Set when DH ships the 3.4.0+ 24-byte vertex format (offsetData + uvNormal attributes). */
+    private static volatile boolean offsetVertexContract;
 
     static boolean isTexturedLodContract() { return texturedLodContract; }
+    static boolean isOffsetVertexContract() { return offsetVertexContract; }
 
     /**
      * Our override replicates the exact vertex contract of DH's terrain shader (buffer-local
-     * uvec4 positions plus a uModelOffset uniform). Two known layouts carry it:
-     * DH 3.1.2 at {@code shared/gl/standard.vert}, and DH 3.2.0 at {@code terrain/gl/vert.vert}
-     * (same vertex bytes; the previously unused third attribute became {@code irisData} with a
-     * block texture atlas on texture unit 1). A DH build with a different shader would misrender
+     * uvec4 positions plus a uModelOffset uniform). Three known layouts carry it:
+     * DH 3.1.2 at {@code shared/gl/standard.vert}, DH 3.2.0-3.3.x at {@code terrain/gl/vert.vert}
+     * (16-byte stride with {@code irisData} + block texture atlas on unit 1), and DH 3.4.0+ at
+     * {@code terrain/gl/vert.vert} (adds optional 24-byte stride with {@code offsetData} and
+     * {@code uvNormal} for sub-block LOD models). A DH build with a different shader would misrender
      * through our program, so read DH's own shader off the classpath and compare the parts we
      * depend on. Mismatch logs loudly and blocks enabling instead of drawing garbage.
      */
@@ -122,20 +126,22 @@ final class DhCompatImpl {
             if (vert == null) {
                 shaderContractOk = false;
                 ColorfulLighting.LOGGER.warn(
-                        "[DH] this Distant Horizons build has neither terrain/gl/vert.vert (3.2) nor shared/gl/standard.vert (3.1); its render pipeline differs from the supported DH versions and colored LOD lighting stays off");
+                        "[DH] this Distant Horizons build has neither terrain/gl/vert.vert (3.2+) nor shared/gl/standard.vert (3.1); its render pipeline differs from the supported DH versions and colored LOD lighting stays off");
                 return;
             }
             boolean hasModelOffset = vert.contains("uModelOffset");
             boolean hasUvecPosition = vert.contains("uvec4 vPosition");
             texturedLodContract = vert320 != null && vert320.contains("irisData");
+            offsetVertexContract = vert320 != null && vert320.contains("offsetData") && vert320.contains("uvNormal");
             shaderContractOk = hasModelOffset && hasUvecPosition;
             ColorfulLighting.LOGGER.info(
-                    "[DH] terrain shader contract check: {} layout, {} bytes, uModelOffset={}, uvec4 vPosition={}, texturedLods={}",
-                    vert320 != null ? "3.2 (terrain/gl)" : "3.1 (shared/gl)",
-                    vert.length(), hasModelOffset, hasUvecPosition, texturedLodContract);
+                    "[DH] terrain shader contract check: {} layout, {} bytes, uModelOffset={}, uvec4 vPosition={}, texturedLods={}, offsetVertex={}",
+                    offsetVertexContract ? "3.4+ (terrain/gl, 24B/16B)"
+                            : (vert320 != null ? "3.2+ (terrain/gl)" : "3.1 (shared/gl)"),
+                    vert.length(), hasModelOffset, hasUvecPosition, texturedLodContract, offsetVertexContract);
             if (!shaderContractOk) {
                 ColorfulLighting.LOGGER.warn(
-                        "[DH] this Distant Horizons version uses a different terrain shader contract than the supported ones (DH 3.1.2 / 3.2.0); colored LOD lighting stays off to avoid misrendering LODs");
+                        "[DH] this Distant Horizons version uses a different terrain shader contract than the supported ones (DH 3.1.2 - 3.4.0); colored LOD lighting stays off to avoid misrendering LODs");
             }
         } catch (Exception e) {
             shaderContractOk = false;
@@ -151,7 +157,7 @@ final class DhCompatImpl {
         }
     }
 
-    // DH 3.2's textured LODs: whether DH itself would sample the block atlas this frame. Mirrors
+    // DH 3.2+ textured LODs: whether DH itself would sample the block atlas this frame. Mirrors
     // the exact condition DH's own terrain program uses (the enableTexturedLods config entry);
     // when it is off, DH's meta renderer leaves texture unit 1 unbound, so our shader must not
     // sample it either. Internal-class reflection, cached; any failure disables tile texturing
@@ -174,6 +180,31 @@ final class DhCompatImpl {
             texturedLodsReflectFailed = true;
             ColorfulLighting.LOGGER.warn(
                     "[DH] could not read DH's enableTexturedLods config; colored LODs will render without block textures", t);
+            return false;
+        }
+    }
+
+    // DH 3.4.0+ binds GlBlockTextureAtlas on unit 1 right AFTER setGLState/fillUniformData (and
+    // unbinds it in runRenderPassCleanup), so checking GL_TEXTURE_BINDING_2D on unit 1 inside
+    // fillUniformData sees 0 even when the atlas is about to be bound. Check GlBlockTextureAtlas's
+    // texture id directly so textured LODs stay enabled on DH 3.4+.
+    private static Object blockAtlasInstance;
+    private static java.lang.reflect.Method blockAtlasGetTextureId;
+    private static boolean blockAtlasReflectFailed;
+
+    static boolean isBlockAtlasReady() {
+        if (!texturedLodContract || blockAtlasReflectFailed) return false;
+        try {
+            if (blockAtlasGetTextureId == null) {
+                Class<?> atlas = Class.forName(
+                        "com.seibel.distanthorizons.common.render.openGl.terrain.GlBlockTextureAtlas");
+                blockAtlasInstance = atlas.getField("INSTANCE").get(null);
+                blockAtlasGetTextureId = atlas.getMethod("getTextureId");
+            }
+            Object id = blockAtlasGetTextureId.invoke(blockAtlasInstance);
+            return id instanceof Integer i && i != 0;
+        } catch (Throwable t) {
+            blockAtlasReflectFailed = true;
             return false;
         }
     }

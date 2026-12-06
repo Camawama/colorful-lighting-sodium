@@ -65,13 +65,8 @@ public class InternalPackRegistration {
 					false
 			));
 		}
-	    if (ModList.get().isLoaded("acedium")) {
-		    registerPacks.add(makePack(
-				    ResourceLocation.parse("colorful_lighting:colorful_lighting_acedium"),
-				    Component.literal("Colorful Lighting Acedium Assets"),
-				    false
-		    ));
-	    }
+	    // Legacy 1.20.1 Embeddium/Nvidium Acedium shader pack is incompatible with 1.21.1 Sodium 0.8 Acedium;
+	    // keep unregistered until Acedium 0.4.2+ (24-byte vertex format) is ported.
 	    // Flywheel's shaders: the overrides that are the same for every supported Flywheel (instance shaders, fragment
 	    // stage, the colored light includes), plus Flywheel's own internal vertex shaders with Colorful Lighting's lines,
 	    // taken from the copy written for exactly the shaders this Flywheel ships. A stale copy (the 1.0.5 one under

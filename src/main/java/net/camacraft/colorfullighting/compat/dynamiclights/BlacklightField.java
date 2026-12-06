@@ -296,6 +296,42 @@ public final class BlacklightField {
         return shown;
     }
 
+    /**
+     * Uploads any finished build without leaving our 3D texture bound on any unit, preserving both
+     * {@code GL_ACTIVE_TEXTURE} and {@code GL_TEXTURE_BINDING_3D} for Iris's sampler manager.
+     * Render thread.
+     */
+    public static boolean uploadIfReady() {
+        if (!wanted || !RenderSystem.isOnRenderThread()) return false;
+        Built b = finished.getAndSet(null);
+        if (b == null) return shown;
+        if (b.data == null) {
+            shown = false;
+            return false;
+        }
+        int prevActive = GL11C.glGetInteger(GL13C.GL_ACTIVE_TEXTURE);
+        GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + TEXTURE_UNIT);
+        int prev3D = GL11C.glGetInteger(GL12C.GL_TEXTURE_BINDING_3D);
+        try {
+            if (textureId <= 0) create();
+            else GL11C.glBindTexture(GL12C.GL_TEXTURE_3D, textureId);
+            unpackState();
+            upload.clear();
+            upload.put(b.data).flip();
+            GL12C.glTexSubImage3D(GL12C.GL_TEXTURE_3D, 0, 0, 0, 0, SIZE, SIZE, SIZE, GL30C.GL_RG, GL11C.GL_UNSIGNED_BYTE, upload);
+            shownX = b.x;
+            shownY = b.y;
+            shownZ = b.z;
+            shownSources = b.sources;
+            shown = true;
+            uploads++;
+        } finally {
+            GL11C.glBindTexture(GL12C.GL_TEXTURE_3D, prev3D);
+            GL13C.glActiveTexture(prevActive);
+        }
+        return true;
+    }
+
     private static void create() {
         textureId = GL11C.glGenTextures();
         upload = MemoryUtil.memAlloc(SIZE * SIZE * SIZE * 2);
@@ -332,6 +368,18 @@ public final class BlacklightField {
     /** The world corner of the field shown: {x, y, z}. */
     public static int[] origin() {
         return new int[]{shownX, shownY, shownZ};
+    }
+
+    public static int originX() {
+        return shownX;
+    }
+
+    public static int originY() {
+        return shownY;
+    }
+
+    public static int originZ() {
+        return shownZ;
     }
 
     /** For tests: the sources in the field shown and how many builds and uploads there were. */

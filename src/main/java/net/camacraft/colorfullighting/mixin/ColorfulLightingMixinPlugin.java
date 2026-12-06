@@ -80,11 +80,21 @@ public class ColorfulLightingMixinPlugin implements IMixinConfigPlugin {
                 return hasClass("foundry.veil.forge.compat.sodium.VeilChunkVertex")
                         && hasClass("net.caffeinemc.mods.sodium.client.SodiumClientMod");
             }
+            if (mixinClassName.endsWith(".VeilDirectShaderCompilerMixin")) {
+                return hasClass("foundry.veil.impl.client.render.shader.compiler.DirectShaderCompiler");
+            }
+            if (mixinClassName.endsWith(".VeilShaderProgramMixin")) {
+                return hasClass("foundry.veil.impl.client.render.shader.program.ShaderProgramImpl");
+            }
             return hasClass("foundry.veil.impl.client.render.dynamicbuffer.VanillaShaderCompiler");
         }
         if (mixinClassName.contains(".sable.")) {
             if (mixinClassName.endsWith(".SableFlywheelLightStorageMixin")) {
                 return hasClass("dev.ryanhcode.sable.neoforge.compatibility.flywheel.SableFlywheelLightStorage");
+            }
+            if (mixinClassName.endsWith(".SableParticleMixin")) {
+                return hasClass("dev.ryanhcode.sable.Sable")
+                        && hasClass("dev.ryanhcode.sable.mixinterface.particle.ParticleExtension");
             }
             return hasClass("dev.ryanhcode.sable.Sable");
         }
@@ -100,6 +110,9 @@ public class ColorfulLightingMixinPlugin implements IMixinConfigPlugin {
             if (mixinClassName.endsWith(".ShadeSeparatingSuperByteBufferMixin")) {
                 return hasClass("net.createmod.catnip.render.ShadeSeparatingSuperByteBuffer");
             }
+            if (mixinClassName.endsWith(".DefaultSuperByteBufferMixin")) {
+                return hasClass("net.createmod.catnip.render.DefaultSuperByteBuffer");
+            }
             if (mixinClassName.endsWith(".AnimatedSceneElementBaseMixin")) {
                 return hasClass("net.createmod.ponder.foundation.element.AnimatedSceneElementBase");
             }
@@ -109,6 +122,12 @@ public class ColorfulLightingMixinPlugin implements IMixinConfigPlugin {
             if (mixinClassName.endsWith(".ChainConveyorRendererMixin")) {
                 return hasClass("com.simibubi.create.content.kinetics.chainConveyor.ChainConveyorRenderer");
             }
+            if (mixinClassName.endsWith(".ChainConveyorVisualMixin")) {
+                return hasClass("com.simibubi.create.content.kinetics.chainConveyor.ChainConveyorVisual");
+            }
+            if (mixinClassName.endsWith(".CarriageCouplingRendererMixin")) {
+                return hasClass("com.simibubi.create.content.trains.entity.CarriageCouplingRenderer");
+            }
             return hasClass("net.createmod.catnip.render.ShadeSeparatingSuperByteBuffer");
         }
         if (mixinClassName.contains(".flerovium.")) {
@@ -117,12 +136,9 @@ public class ColorfulLightingMixinPlugin implements IMixinConfigPlugin {
         }
         if (mixinClassName.contains(".asyncparticles.")) {
             // Ensure AsyncParticles is installed before applying its compat mixin. Its jar keeps
-            // both loader variants of every class, rooted per loader — on Forge the runtime
-            // package is forge.fun.qu_an... (probing the unprefixed name silently disabled this
-            // compat, leaving the byte light cache to mangle the colored packed int: sky nibble
-            // dropped → particles black in daylight, red bits in the block nibble → white near
-            // torches). Keep the unprefixed probe for potential single-loader ports.
-            return hasClass("forge.fun.qu_an.minecraft.asyncparticles.client.addon.LightCachedParticleAddon")
+            // loader variants rooted per loader (neoforge./forge./unprefixed).
+            return hasClass("neoforge.fun.qu_an.minecraft.asyncparticles.client.addon.LightCachedParticleAddon")
+                    || hasClass("forge.fun.qu_an.minecraft.asyncparticles.client.addon.LightCachedParticleAddon")
                     || hasClass("fun.qu_an.minecraft.asyncparticles.client.addon.LightCachedParticleAddon");
         }
         if (mixinClassName.contains(".dynamiclights.")) {
@@ -142,8 +158,13 @@ public class ColorfulLightingMixinPlugin implements IMixinConfigPlugin {
             return hasClass("einstein.subtle_effects.particle.SplashParticle");
         }
         if (mixinClassName.contains(".flopper.")) {
-            // Ensure Flopper is installed before applying its compat mixin
-            return hasClass("org.cyclops.flopper.client.render.blockentity.RenderBlockEntityFlopper");
+            // Ensure Flopper is installed before applying its compat mixin (NeoForge 1.21.1 + legacy)
+            return hasClass("org.cyclops.flopper.client.render.blockentity.RenderBlockEntityFlopperNeoForge")
+                    || hasClass("org.cyclops.flopper.client.render.blockentity.RenderBlockEntityFlopper");
+        }
+        if (mixinClassName.contains(".wakes.")) {
+            // Ensure Wakes Reforged is installed before applying its compat mixins
+            return hasClass("com.leclowndu93150.wakes.simulation.Brick");
         }
         if (mixinClassName.contains(".hbm.")) {
             // Ensure HBM Modernized is installed before applying its compat mixins
@@ -199,7 +220,8 @@ public class ColorfulLightingMixinPlugin implements IMixinConfigPlugin {
             // Ensure Iris or Oculus is installed (and Sodium too for Iris-Sodium terrain mixins)
             if (mixinClassName.endsWith(".IrisXHFPModelVertexTypeMixin")
                     || mixinClassName.endsWith(".IrisSodiumTransformerMixin")
-                    || mixinClassName.endsWith(".IrisSodiumCoreTransformerMixin")) {
+                    || mixinClassName.endsWith(".IrisSodiumCoreTransformerMixin")
+                    || mixinClassName.endsWith(".IrisSodiumShaderUvMixin")) {
                 return hasClass("net.irisshaders.iris.Iris")
                         && hasClass("net.caffeinemc.mods.sodium.client.SodiumClientMod");
             }

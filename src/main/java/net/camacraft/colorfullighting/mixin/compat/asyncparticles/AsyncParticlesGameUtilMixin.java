@@ -17,12 +17,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * flashes uncolored for its first frame until the async refresh replaces it. Colorizing
  * the scan's return value fixes every consumer of that seed at the source.
  *
- * Both loader roots of the dual-loader jar are listed; only one exists at runtime and
- * {@code @Pseudo} skips the other. See {@link AsyncParticlesLightCacheMixin} for the
+ * All loader roots of the multi-loader jar are listed; only one exists at runtime and
+ * {@code @Pseudo} skips the others. See {@link AsyncParticlesLightCacheMixin} for the
  * full-int cache this seed lands in.
  */
 @Pseudo
 @Mixin(targets = {
+        "neoforge.fun.qu_an.minecraft.asyncparticles.client.util.GameUtil",
         "forge.fun.qu_an.minecraft.asyncparticles.client.util.GameUtil",
         "fun.qu_an.minecraft.asyncparticles.client.util.GameUtil"
 }, remap = false)

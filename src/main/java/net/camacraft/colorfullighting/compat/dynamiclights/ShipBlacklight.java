@@ -302,6 +302,75 @@ public final class ShipBlacklight {
         return wanted && (shownCubes.length > 0 || activeCubes.length > 0);
     }
 
+    /** The 3D texture holding nearby sublevel/ship UV fields, or 0 when none are active. */
+    public static int texture() {
+        return wanted && shownCubes.length > 0 && textureId > 0 ? textureId : 0;
+    }
+
+    /**
+     * Uploads any changed ship UV cubes (preserving {@code GL_ACTIVE_TEXTURE} and
+     * {@code GL_TEXTURE_BINDING_3D} for Iris's sampler manager) and writes column-major
+     * camera-relative world -> ship-cube matrices into {@code matrices}. Render thread.
+     */
+    public static int uploadAndPrepareForIris(ClientLevel level, Vec3 cam, float[] matrices) {
+        if (!wanted || level == null || !RenderSystem.isOnRenderThread()) return 0;
+        Cube[] ready = finished.getAndSet(null);
+        if (ready != null) {
+            shownCubes = ready;
+        }
+        Cube[] now = shownCubes;
+        if (now.length == 0) return 0;
+
+        int count = 0;
+        boolean bound = false;
+        int prevActive = 0;
+        int prev3D = 0;
+        try {
+            for (int i = 0; i < now.length && count < SLOTS; i++) {
+                Cube cube = now[i];
+                double[] m = VsCompat.renderWorldToShip(level, cube.ship);
+                if (m == null) continue;
+                if (textureId <= 0 || uploaded[count] != cube) {
+                    if (!bound) {
+                        prevActive = GL11C.glGetInteger(GL13C.GL_ACTIVE_TEXTURE);
+                        GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + TEXTURE_UNIT);
+                        prev3D = GL11C.glGetInteger(GL12C.GL_TEXTURE_BINDING_3D);
+                        if (textureId <= 0) create();
+                        else GL11C.glBindTexture(GL12C.GL_TEXTURE_3D, textureId);
+                        bound = true;
+                    }
+                    unpackState();
+                    upload.clear();
+                    upload.put(cube.data).flip();
+                    GL12C.glTexSubImage3D(GL12C.GL_TEXTURE_3D, 0, 0, 0, count * SIZE, SIZE, SIZE, SIZE,
+                            GL30C.GL_RG, GL11C.GL_UNSIGNED_BYTE, upload);
+                    uploaded[count] = cube;
+                    uploads++;
+                }
+                int o = count * 16;
+                int[] corner = {cube.x, cube.y, cube.z};
+                for (int row = 0; row < 3; row++) {
+                    double a = m[row * 4], b = m[row * 4 + 1], c = m[row * 4 + 2], d = m[row * 4 + 3];
+                    matrices[o + row] = (float) a;
+                    matrices[o + 4 + row] = (float) b;
+                    matrices[o + 8 + row] = (float) c;
+                    matrices[o + 12 + row] = (float) ((a * cam.x + b * cam.y + c * cam.z) + (d - corner[row]));
+                }
+                matrices[o + 3] = 0f;
+                matrices[o + 7] = 0f;
+                matrices[o + 11] = 0f;
+                matrices[o + 15] = 1f;
+                count++;
+            }
+        } finally {
+            if (bound) {
+                GL11C.glBindTexture(GL12C.GL_TEXTURE_3D, prev3D);
+                GL13C.glActiveTexture(prevActive);
+            }
+        }
+        return count;
+    }
+
     /**
      * Uploads any changed ship UV cubes, binds the 3D texture on {@link #TEXTURE_UNIT}, and writes
      * column-major camera-relative world -> ship-cube matrices into {@code matrices}. Restores the

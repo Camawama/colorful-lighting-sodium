@@ -14,13 +14,13 @@ import org.spongepowered.asm.mixin.injection.Redirect;
  * <ul>
  *   <li>{@code Math.max(combinedLight, fluidLightLevel)}: colored values are negative ints, so
  *       the fluid's raw 0..15 luminosity (0 for water) always wins and the quad goes black.</li>
- *   <li>{@code uv2(high, low)}: it splits the packed int and writes the two shorts in reversed
+ *   <li>{@code setUv2(high, low)}: it splits the packed int and writes the two shorts in reversed
  *       order, which scrambles the colored decode in the shader.</li>
  * </ul>
  * Both redirects keep Flopper's original behavior whenever the value is not colored.
  */
 @Pseudo
-@Mixin(targets = "org.cyclops.flopper.client.render.blockentity.RenderBlockEntityFlopper", remap = false)
+@Mixin(targets = "org.cyclops.flopper.client.render.blockentity.RenderBlockEntityFlopperNeoForge", remap = false)
 public class RenderBlockEntityFlopperMixin {
     @Redirect(
             method = "*",
@@ -33,15 +33,15 @@ public class RenderBlockEntityFlopperMixin {
 
     @Redirect(
             method = "*",
-            at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/vertex/VertexConsumer;uv2(II)Lcom/mojang/blaze3d/vertex/VertexConsumer;", remap = true),
+            at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/vertex/VertexConsumer;setUv2(II)Lcom/mojang/blaze3d/vertex/VertexConsumer;"),
             require = 0
     )
     private static VertexConsumer colorfullighting$fixUv2Order(VertexConsumer consumer, int u, int v) {
-        // Flopper passes uv2(high half, low half); reconstruct the int it split
+        // Flopper passes setUv2(high half, low half); reconstruct the int it split
         int packed = (u << 16) | (v & 0xFFFF);
         if (CompatPackedLight.isColored(packed)) {
-            return consumer.uv2(packed & 0xFFFF, packed >>> 16);
+            return consumer.setUv2(packed & 0xFFFF, packed >>> 16);
         }
-        return consumer.uv2(u, v);
+        return consumer.setUv2(u, v);
     }
 }
