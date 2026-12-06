@@ -7,6 +7,7 @@ import net.camacraft.colorfullighting.ColorfulLighting;
 import net.camacraft.colorfullighting.common.ColorfulLightingConfig;
 import net.camacraft.colorfullighting.compat.dynamiclights.BlacklightField;
 import net.camacraft.colorfullighting.compat.dynamiclights.ShaderDynamicLights;
+import net.camacraft.colorfullighting.compat.dynamiclights.ShipBlacklight;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.client.renderer.entity.EntityRenderer;
@@ -93,7 +94,7 @@ public final class EntityFluorescence {
             activeFrame = frame;
             active = ENABLED && (provider != null || !fixedTextures.isEmpty()) && EntityBlacklight.patchedFragment() > 0
                     && ColorfulLightingConfig.blacklight() && ColorfulLightingConfig.blacklightEntities()
-                    && (ShaderDynamicLights.ultravioletLightsThisFrame() || BlacklightField.shown())
+                    && (ShaderDynamicLights.ultravioletLightsThisFrame() || BlacklightField.shown() || ShipBlacklight.shown())
                     // a shader pack draws entities with its own programs: nothing to look textures up for
                     && !net.camacraft.colorfullighting.compat.oculus.OculusCompat.isShaderPackInUse();
             if (active && !fixedTextures.isEmpty()) {
@@ -148,13 +149,18 @@ public final class EntityFluorescence {
      * uniforms follow the texture on the first unit. Render thread, from {@link EntityBlacklight#apply}.
      */
     static void apply(int program) {
+        apply(program, false);
+    }
+
+    static void apply(int program, boolean force) {
         float[] glow = NONE;
         if (active() && !MARKS.isEmpty()) {
             int texture = RenderSystem.getShaderTexture(0);
             if (MARKED.get(texture) == activeFrame) glow = MARKS.get(texture);
         }
         float[] held = SENT.get(program);
-        if (held == glow || (held == null && glow == NONE)) return;
+        if (!force && (held == glow || (held == null && glow == NONE))) return;
+        if (force && glow == NONE && (held == null || held == NONE)) return;
         int[] at = LOCATIONS.get(program);
         if (at == null) {
             int fluor = GL20C.glGetUniformLocation(program, "cl_fluor");

@@ -120,6 +120,9 @@ uniform int cl_uvField;
 uniform sampler3D cl_uvFieldTex;
 uniform vec3 cl_uvFieldOrigin;
 uniform float cl_uvFieldSize;
+uniform int cl_uvShips;
+uniform sampler3D cl_uvShipTex;
+uniform mat4 cl_uvShipFromRel[4];
 float cl_uvAcc = 0.0;
 vec3 cl_absAcc = vec3(0.0);
 // 2.13.0, as the terrain shaders have them: what is taken from the dynamic lights alone, the sky's share of what the
@@ -146,6 +149,16 @@ float cl_fwUltraviolet(vec3 wrel) {
         if (all(greaterThan(tc, vec3(0.0))) && all(lessThan(tc, vec3(1.0)))) {
             vec2 f = textureLod(cl_uvFieldTex, tc, 0.0).rg;
             if (f.g > 0.02) uv = max(uv, f.r / f.g);
+        }
+    }
+    if (cl_uvShips > 0) {
+        for (int i = 0; i < cl_uvShips; i++) {
+            vec3 cell = (cl_uvShipFromRel[i] * vec4(wrel, 1.0)).xyz;
+            if (all(greaterThan(cell, vec3(0.5))) && all(lessThan(cell, vec3(63.5)))) {
+                vec3 stc = vec3(cell.xy / 64.0, (float(i) * 64.0 + cell.z) / 256.0);
+                vec2 f = textureLod(cl_uvShipTex, stc, 0.0).rg;
+                if (f.g > 0.02) uv = max(uv, f.r / f.g);
+            }
         }
     }
     return clamp(uv * cl_uvStrength, 0.0, 1.0);

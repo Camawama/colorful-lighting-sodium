@@ -27,7 +27,9 @@ import java.io.InputStream;
 import java.util.List;
 import java.util.Map;
 
-@Mixin(ShaderInstance.class)
+// Priority 1500 so our TAIL hooks in updateLocations() and apply() run AFTER Veil's ShaderInstanceMixin (priority 1000),
+// which otherwise overwrites active cl_* uniforms with zero-initialized Uniform wrappers on every apply().
+@Mixin(value = ShaderInstance.class, priority = 1500)
 public abstract class ShaderInstanceMixin implements CLExtendedShader {
 	@Shadow
 	@Final
@@ -55,6 +57,7 @@ public abstract class ShaderInstanceMixin implements CLExtendedShader {
 	@Inject(at = @At("TAIL"), method = "<init>(Lnet/minecraft/server/packs/resources/ResourceProvider;Lnet/minecraft/resources/ResourceLocation;Lcom/mojang/blaze3d/vertex/VertexFormat;)V")
 	public void postInit(ResourceProvider p_173336_, ResourceLocation shaderLocation, VertexFormat p_173338_, CallbackInfo ci) {
 		colorfullighting$NIGHT_VIBRANCY = colorfullighting$injectUniform("colorfullighting_mod_injected_u_NightVibrancy", "float", 1);
+		colorfullighting$terrainShader = shaderLocation != null && net.camacraft.colorfullighting.compat.vanilla.EntityBlacklight.isTerrainShader(shaderLocation.getPath());
 		colorfullighting$uvStrength = net.camacraft.colorfullighting.compat.vanilla.EntityBlacklight.init(this.programId);
 	}
 
@@ -67,9 +70,13 @@ public abstract class ShaderInstanceMixin implements CLExtendedShader {
 		colorfullighting$uvStrength = net.camacraft.colorfullighting.compat.vanilla.EntityBlacklight.init(this.programId);
 	}
 
-	/** Blacklight on entities (2.11.1): where this program takes the ultraviolet's strength, or -1 for a shader without it. */
+	/** Blacklight on entities & vanilla/Sable terrain: where this program takes the ultraviolet's strength, or -1 for a shader without it. */
 	@Unique
 	private int colorfullighting$uvStrength = -1;
+
+	/** True for vanilla chunk terrain shaders (also used by Sable sublevels), false for entity/particle shaders. */
+	@Unique
+	private boolean colorfullighting$terrainShader;
 	
 	@Unique
 	protected Uniform colorfullighting$injectUniform(String name, String dtype, int vecSize) {
@@ -94,10 +101,10 @@ public abstract class ShaderInstanceMixin implements CLExtendedShader {
 		return colorfullighting$NIGHT_VIBRANCY;
 	}
 	
-	@Inject(at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/platform/GlStateManager;_getActiveTexture()I"), method = "apply")
-	public void preApply(CallbackInfo ci) {
+	@Inject(at = @At("TAIL"), method = "apply")
+	public void postApply(CallbackInfo ci) {
 		if (colorfullighting$uvStrength >= 0) {
-			net.camacraft.colorfullighting.compat.vanilla.EntityBlacklight.apply(this.programId, colorfullighting$uvStrength);
+			net.camacraft.colorfullighting.compat.vanilla.EntityBlacklight.apply(this.programId, colorfullighting$uvStrength, colorfullighting$terrainShader);
 		}
 		if (colorfullighting$NIGHT_VIBRANCY != null) {
 			ClientLevel level = Minecraft.getInstance().level;

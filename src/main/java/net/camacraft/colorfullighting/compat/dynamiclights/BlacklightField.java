@@ -141,7 +141,7 @@ public final class BlacklightField {
         });
     }
 
-    private static int levelOf(BlockState state, Map<BlockState, Integer> cache) {
+    static int levelOf(BlockState state, Map<BlockState, Integer> cache) {
         Integer known = cache.get(state);
         if (known != null) return known;
         int level = 0;

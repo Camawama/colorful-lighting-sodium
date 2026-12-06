@@ -42,6 +42,9 @@ uniform int u_UvField;
 uniform sampler3D u_UvFieldTex;
 uniform vec3 u_UvFieldOrigin;
 uniform float u_UvFieldSize;
+uniform int u_UvShips;
+uniform sampler3D u_UvShipTex;
+uniform mat4 u_UvShipFromRel[4];
 uniform int u_UvLights;
 uniform vec4 u_UvPos[4];
 uniform vec4 u_UvDir[4];
@@ -144,12 +147,23 @@ vec3 glowAt(ivec2 px) {
 
     if (u_UvStrength > 0.0) {
         float uv = 0.0;
+        vec3 uvAt = rel - dir * 0.5;
         if (u_UvField > 0) {
             // the open cell in front of what the pixel shows
-            vec3 tc = (rel - dir * 0.5 - u_UvFieldOrigin) / u_UvFieldSize;
+            vec3 tc = (uvAt - u_UvFieldOrigin) / u_UvFieldSize;
             if (all(greaterThan(tc, vec3(0.0))) && all(lessThan(tc, vec3(1.0)))) {
                 vec2 f = textureLod(u_UvFieldTex, tc, 0.0).rg;
                 if (f.g > 0.02) uv = f.r / f.g;
+            }
+        }
+        if (u_UvShips > 0) {
+            for (int i = 0; i < u_UvShips; i++) {
+                vec3 cell = (u_UvShipFromRel[i] * vec4(uvAt, 1.0)).xyz;
+                if (all(greaterThan(cell, vec3(0.5))) && all(lessThan(cell, vec3(63.5)))) {
+                    vec3 stc = vec3(cell.xy / 64.0, (float(i) * 64.0 + cell.z) / 256.0);
+                    vec2 f = textureLod(u_UvShipTex, stc, 0.0).rg;
+                    if (f.g > 0.02) uv = max(uv, f.r / f.g);
+                }
             }
         }
         for (int i = 0; i < u_UvLights; i++) {

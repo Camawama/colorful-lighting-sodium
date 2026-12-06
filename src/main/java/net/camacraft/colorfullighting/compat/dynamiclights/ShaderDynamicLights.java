@@ -48,15 +48,16 @@ public final class ShaderDynamicLights {
 
     /** Uniform locations of one program: count, pos[], color[], dir[], invView, slabs, slab[], the three slab textures, their sizes and counts; -1 where missing. */
     private record Locations(int count, int pos, int color, int dir, int invView, int slabs, int slab, int slabTex0, int slabTex1, int slabTex2, int slabSize, int slabCount, int fragSpots,
-                             int uvBits, int uvStrength, int uvField, int uvFieldTex, int uvFieldOrigin, int uvFieldSize, int absBits,
+                             int uvBits, int uvStrength, int uvField, int uvFieldTex, int uvFieldOrigin, int uvFieldSize,
+                             int uvShips, int uvShipTex, int uvShipFromRel, int absBits,
                              int onShip, int darkField, int darkFieldTex, int darkFieldOrigin, int darkFieldSize, int structureAxes, int slabWorld) {
         boolean usable() {
-            return count >= 0 && pos >= 0 && color >= 0 && dir >= 0;
+            return (count >= 0 && pos >= 0 && color >= 0 && dir >= 0) || uvStrength >= 0;
         }
     }
 
     private static final Map<Integer, Locations> LOCATIONS = new ConcurrentHashMap<>();
-    private static final Locations NONE = new Locations(-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1);
+    private static final Locations NONE = new Locations(-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1);
 
     // the frame's light arrays, built once per frame (keyed by the frame's partial tick and level) and uploaded per pass
     private static float[] pos = new float[MAX_LIGHTS * 4], color = new float[MAX_LIGHTS * 4], dir = new float[MAX_LIGHTS * 4], slab = new float[MAX_LIGHTS * 4];
@@ -68,6 +69,8 @@ public final class ShaderDynamicLights {
     private static final java.nio.FloatBuffer DIR_BUF = org.lwjgl.BufferUtils.createFloatBuffer(MAX_LIGHTS * 4);
     private static final java.nio.FloatBuffer SLAB_BUF = org.lwjgl.BufferUtils.createFloatBuffer(MAX_LIGHTS * 4);
     private static final java.nio.FloatBuffer INV_VIEW_BUF = org.lwjgl.BufferUtils.createFloatBuffer(9);
+    private static final float[] uvShipMatrices = new float[ShipBlacklight.SLOTS * 16];
+    private static final java.nio.FloatBuffer UV_SHIP_BUF = org.lwjgl.BufferUtils.createFloatBuffer(ShipBlacklight.SLOTS * 16);
     /**
      * The axes of the structures whose lights have slabs in the structures' own grids this frame (2.14.5): three rows a
      * structure, each the row of its world-to-structure rotation in xyz. A slab's class and slot name the structure's place
@@ -312,7 +315,9 @@ public final class ShaderDynamicLights {
         boolean any = prepare();
         if (builtLevel == null || !net.camacraft.colorfullighting.common.ColorfulLightingConfig.blacklight()) return false;
         boolean lights = any && (uvBits0 | uvBits1) != 0;
-        if (!lights && !BlacklightField.bind()) return false;
+        boolean field = BlacklightField.bind();
+        boolean shipUv = ShipBlacklight.shown();
+        if (!lights && !field && !shipUv) return false;
         upload(programHandle, true);
         return true;
     }
@@ -330,6 +335,8 @@ public final class ShaderDynamicLights {
                     GL20C.glGetUniformLocation(programHandle, "cl_dynUvBits"), GL20C.glGetUniformLocation(programHandle, "cl_uvStrength"),
                     GL20C.glGetUniformLocation(programHandle, "cl_uvField"), GL20C.glGetUniformLocation(programHandle, "cl_uvFieldTex"),
                     GL20C.glGetUniformLocation(programHandle, "cl_uvFieldOrigin"), GL20C.glGetUniformLocation(programHandle, "cl_uvFieldSize"),
+                    GL20C.glGetUniformLocation(programHandle, "cl_uvShips"), GL20C.glGetUniformLocation(programHandle, "cl_uvShipTex"),
+                    GL20C.glGetUniformLocation(programHandle, "cl_uvShipFromRel"),
                     GL20C.glGetUniformLocation(programHandle, "cl_dynAbsBits"),
                     GL20C.glGetUniformLocation(programHandle, "cl_onShip"), GL20C.glGetUniformLocation(programHandle, "cl_darkField"),
                     GL20C.glGetUniformLocation(programHandle, "cl_darkFieldTex"), GL20C.glGetUniformLocation(programHandle, "cl_darkFieldOrigin"),
@@ -361,14 +368,16 @@ public final class ShaderDynamicLights {
             INV_VIEW_BUF.put(invView).flip();
             GL20C.glUniformMatrix3fv(loc.invView, false, INV_VIEW_BUF);
         }
-        // blacklight (2.11.0): which lights are ultraviolet, where the blacklight blocks' reaches, and how strongly things glow
-        if (loc.uvStrength >= 0 || loc.uvFieldTex >= 0) {
+        // blacklight (2.11.0): which lights are ultraviolet, where the blacklight blocks' reaches (world & ships), and how strongly things glow
+        if (loc.uvStrength >= 0 || loc.uvFieldTex >= 0 || loc.uvShipTex >= 0) {
             boolean on = builtLevel != null && net.camacraft.colorfullighting.common.ColorfulLightingConfig.blacklight();
             // the field for Flywheel's programs too (2.12.0): their fragments know their place relative to the camera
             boolean field = on && loc.uvField >= 0 && loc.uvFieldTex >= 0 && BlacklightField.bind();
+            int uvShips = on && loc.uvShips >= 0 && loc.uvShipTex >= 0 ? ShipBlacklight.bind(builtLevel, builtCam, uvShipMatrices) : 0;
             boolean lights = on && any && (uvBits0 | uvBits1) != 0;
             if (loc.uvFieldTex >= 0) GL20C.glUniform1i(loc.uvFieldTex, BlacklightField.TEXTURE_UNIT);
-            if (loc.uvStrength >= 0) GL20C.glUniform1f(loc.uvStrength, field || lights ? (float) net.camacraft.colorfullighting.common.ColorfulLightingConfig.blacklightStrength() : 0f);
+            if (loc.uvShipTex >= 0) GL20C.glUniform1i(loc.uvShipTex, ShipBlacklight.TEXTURE_UNIT);
+            if (loc.uvStrength >= 0) GL20C.glUniform1f(loc.uvStrength, field || uvShips > 0 || lights ? (float) net.camacraft.colorfullighting.common.ColorfulLightingConfig.blacklightStrength() : 0f);
             if (loc.uvBits >= 0) GL20C.glUniform2i(loc.uvBits, lights ? uvBits0 : 0, lights ? uvBits1 : 0);
             if (loc.uvField >= 0) GL20C.glUniform1i(loc.uvField, field ? 1 : 0);
             if (field) {
@@ -376,8 +385,14 @@ public final class ShaderDynamicLights {
                 if (loc.uvFieldOrigin >= 0) GL20C.glUniform3f(loc.uvFieldOrigin, (float) (origin[0] - builtCam.x), (float) (origin[1] - builtCam.y), (float) (origin[2] - builtCam.z));
                 if (loc.uvFieldSize >= 0) GL20C.glUniform1f(loc.uvFieldSize, BlacklightField.SIZE);
             }
+            if (loc.uvShips >= 0) GL20C.glUniform1i(loc.uvShips, uvShips);
+            if (uvShips > 0 && loc.uvShipFromRel >= 0) {
+                UV_SHIP_BUF.clear();
+                UV_SHIP_BUF.put(uvShipMatrices, 0, uvShips * 16).flip();
+                GL20C.glUniformMatrix4fv(loc.uvShipFromRel, false, UV_SHIP_BUF);
+            }
             uvFrame = frameCounter;
-            uvFieldThisFrame = field;
+            uvFieldThisFrame = field || uvShips > 0;
             checkUnits(programHandle);
         }
         if (loc.absBits >= 0) GL20C.glUniform2i(loc.absBits, any ? absBits0 : 0, any ? absBits1 : 0);
@@ -394,8 +409,8 @@ public final class ShaderDynamicLights {
                 darkFrame = frameCounter;
             }
         }
-        if (!any) {
-            GL20C.glUniform1i(loc.count, 0);
+        if (!any || loc.count < 0) {
+            if (loc.count >= 0) GL20C.glUniform1i(loc.count, 0);
             if (loc.fragSpots >= 0) GL20C.glUniform1i(loc.fragSpots, 0);
             return;
         }
@@ -504,11 +519,11 @@ public final class ShaderDynamicLights {
                 String name = GL20C.glGetActiveUniform(program, i, 256, size, type);
                 int t = type.get(0);
                 boolean sampler = t >= 0x8B5D && t <= 0x8B64 || t >= 0x8DC0 && t <= 0x8DD8 || t >= 0x9108 && t <= 0x910D;
-                if (!sampler || name.startsWith("cl_dynSlabTex") || name.equals("cl_uvFieldTex") || name.equals("cl_darkFieldTex")) continue;
+                if (!sampler || name.startsWith("cl_dynSlabTex") || name.equals("cl_uvFieldTex") || name.equals("cl_uvShipTex") || name.equals("cl_darkFieldTex")) continue;
                 int at = GL20C.glGetUniformLocation(program, name);
                 if (at < 0) continue;
                 int unit = GL20C.glGetUniformi(program, at);
-                if ((unit < first || unit > first + 3) && unit != DarknessField.TEXTURE_UNIT || !UNIT_CLASHES.add(name)) continue;
+                if ((unit < first || unit > first + 3) && unit != DarknessField.TEXTURE_UNIT && unit != ShipBlacklight.TEXTURE_UNIT || !UNIT_CLASHES.add(name)) continue;
                 org.slf4j.LoggerFactory.getLogger("ColorfulLighting").error("Dynamic lights: the sampler {} of another mod uses texture unit {}, "
                         + "one of those ({} to {}, and {}) the dynamic lights' slabs, the blacklight field and the darkness field are bound at. The terrain may not be drawn. "
                         + "Start with -Dcolorfullighting.slabTextureUnit=<a free unit, 8 to 41> to move them.", name, unit, first, first + 3, DarknessField.TEXTURE_UNIT);
@@ -543,6 +558,12 @@ public final class ShaderDynamicLights {
     public static void forgetPrograms() {
         LOCATIONS.clear();
         UNIT_CHECKS.clear();
+    }
+
+    /** Drops cached locations for a single program handle (e.g. when Veil relinks or recycles an id). */
+    public static void forgetProgram(int programHandle) {
+        LOCATIONS.remove(programHandle);
+        UNIT_CHECKS.remove(programHandle);
     }
 
     /** For tests: the spot lights the terrain's fragments draw this frame (0 while the vertices draw them). */

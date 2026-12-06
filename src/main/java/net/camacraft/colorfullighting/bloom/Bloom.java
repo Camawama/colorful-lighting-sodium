@@ -6,6 +6,7 @@ import net.camacraft.colorfullighting.ColorfulLighting;
 import net.camacraft.colorfullighting.common.ColorfulLightingConfig;
 import net.camacraft.colorfullighting.compat.dynamiclights.BlacklightField;
 import net.camacraft.colorfullighting.compat.dynamiclights.ShaderDynamicLights;
+import net.camacraft.colorfullighting.compat.dynamiclights.ShipBlacklight;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.phys.Vec3;
@@ -57,7 +58,7 @@ public final class Bloom {
     private static int prefilter, down, up, vao;
     // prefilter
     private static int pColor, pDepth, pSize, pInvViewProj, pVolume, pEmitters, pVolumeSize, pCamInVolume, pWindowMin, pThreshold, pGain, pDebug;
-    private static int pUvGain, pUvStrength, pUvField, pUvFieldTex, pUvFieldOrigin, pUvFieldSize, pUvLights, pUvPos, pUvDir;
+    private static int pUvGain, pUvStrength, pUvField, pUvFieldTex, pUvFieldOrigin, pUvFieldSize, pUvShips, pUvShipTex, pUvShipFromRel, pUvLights, pUvPos, pUvDir;
     private static int pHistory, pPrevViewProj, pCamDelta, pKeep;
     private static int pShips, pShipFromRel, pShipEmitters;
     private static int pGlows, pGlowPos, pGlowColor;
@@ -92,6 +93,8 @@ public final class Bloom {
     }
     private static final float[] shipMatrices = new float[ShipEmitters.SLOTS * 16];
     private static final FloatBuffer SHIP_MATRICES = BufferUtils.createFloatBuffer(ShipEmitters.SLOTS * 16);
+    private static final float[] uvShipMatrices = new float[ShipBlacklight.SLOTS * 16];
+    private static final FloatBuffer UV_SHIP_MATRICES = BufferUtils.createFloatBuffer(ShipBlacklight.SLOTS * 16);
     /**
      * What glowed the frame before, at the first level's size (2.11.1): each frame's glow is blended with it, read where the
      * pixel's place in the world was on the screen then. The picture has no soft edges: a lamp's outline moves a whole pixel
@@ -224,6 +227,8 @@ public final class Bloom {
         int volume0 = GL11C.glGetInteger(GL12C.GL_TEXTURE_BINDING_3D);
         GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + ShipEmitters.TEXTURE_UNIT);
         int ships0 = GL11C.glGetInteger(GL12C.GL_TEXTURE_BINDING_3D);
+        GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + ShipBlacklight.TEXTURE_UNIT);
+        int uvShips0 = GL11C.glGetInteger(GL12C.GL_TEXTURE_BINDING_3D);
 
         try {
             if (prefilter == 0 && !compile()) return;
@@ -249,6 +254,8 @@ public final class Bloom {
             int glows = hand ? ItemGlows.hand(glowPos, glowCol) : ItemGlows.level(view, glowPos, glowCol);
             boolean blacklight = ColorfulLightingConfig.blacklight();
             boolean field = !hand && blacklight && BlacklightField.bind();
+            int uvShips = !hand && blacklight && Minecraft.getInstance().level != null
+                    ? ShipBlacklight.bind(Minecraft.getInstance().level, cam, uvShipMatrices) : 0;
             int uvLights = blacklight && !hand ? ShaderDynamicLights.blacklights(uvPos, uvDir, MAX_UV_LIGHTS) : 0;
             GL20C.glUseProgram(prefilter);
             GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, fbo[0]);
@@ -292,12 +299,19 @@ public final class Bloom {
             GL20C.glUniform1i(pDebug, DEBUG);
             GL20C.glUniform1f(pUvGain, UV_GAIN);
             GL20C.glUniform1i(pUvFieldTex, BlacklightField.TEXTURE_UNIT);
-            GL20C.glUniform1f(pUvStrength, field || uvLights > 0 ? ColorfulLightingConfig.blacklightStrength() : 0f);
+            GL20C.glUniform1i(pUvShipTex, ShipBlacklight.TEXTURE_UNIT);
+            GL20C.glUniform1f(pUvStrength, field || uvShips > 0 || uvLights > 0 ? ColorfulLightingConfig.blacklightStrength() : 0f);
             GL20C.glUniform1i(pUvField, field ? 1 : 0);
             if (field) {
                 int[] origin = BlacklightField.origin();
                 GL20C.glUniform3f(pUvFieldOrigin, (float) (origin[0] - cam.x), (float) (origin[1] - cam.y), (float) (origin[2] - cam.z));
                 GL20C.glUniform1f(pUvFieldSize, BlacklightField.SIZE);
+            }
+            GL20C.glUniform1i(pUvShips, uvShips);
+            if (uvShips > 0) {
+                UV_SHIP_MATRICES.clear();
+                UV_SHIP_MATRICES.put(uvShipMatrices, 0, uvShips * 16).flip();
+                GL20C.glUniformMatrix4fv(pUvShipFromRel, false, UV_SHIP_MATRICES);
             }
             // the glow of the frame before, where this frame's pixels were then
             Matrix4f viewProj = new Matrix4f(projection).mul(view);
@@ -394,6 +408,8 @@ public final class Bloom {
             ColorfulLighting.LOGGER.error("Bloom: the pass failed and is off until the game restarts", e);
         } finally {
             // ---- everything back as it was ----
+            GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + ShipBlacklight.TEXTURE_UNIT);
+            GL11C.glBindTexture(GL12C.GL_TEXTURE_3D, uvShips0);
             GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + ShipEmitters.TEXTURE_UNIT);
             GL11C.glBindTexture(GL12C.GL_TEXTURE_3D, ships0);
             GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + EmitterVolume.TEXTURE_UNIT);
@@ -554,6 +570,9 @@ public final class Bloom {
             pUvFieldTex = GL20C.glGetUniformLocation(prefilter, "u_UvFieldTex");
             pUvFieldOrigin = GL20C.glGetUniformLocation(prefilter, "u_UvFieldOrigin");
             pUvFieldSize = GL20C.glGetUniformLocation(prefilter, "u_UvFieldSize");
+            pUvShips = GL20C.glGetUniformLocation(prefilter, "u_UvShips");
+            pUvShipTex = GL20C.glGetUniformLocation(prefilter, "u_UvShipTex");
+            pUvShipFromRel = GL20C.glGetUniformLocation(prefilter, "u_UvShipFromRel");
             pUvLights = GL20C.glGetUniformLocation(prefilter, "u_UvLights");
             pUvPos = GL20C.glGetUniformLocation(prefilter, "u_UvPos");
             pUvDir = GL20C.glGetUniformLocation(prefilter, "u_UvDir");

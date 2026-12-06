@@ -18,6 +18,7 @@ public abstract class ClientLevelBlockChangeMixin {
         // a slab built in a ship's grid (2.14.5): a block of the ship, or of the world round its lamp
         net.camacraft.colorfullighting.compat.dynamiclights.DynamicLightField.blockChanged(pos.getX(), pos.getY(), pos.getZ());
         net.camacraft.colorfullighting.compat.dynamiclights.BlacklightField.blockChanged(pos.getX(), pos.getY(), pos.getZ());
+        net.camacraft.colorfullighting.compat.dynamiclights.ShipBlacklight.blockChanged(pos.getX(), pos.getY(), pos.getZ());
         net.camacraft.colorfullighting.bloom.EmitterVolume.blockChanged(pos.getX(), pos.getY(), pos.getZ());
         net.camacraft.colorfullighting.bloom.ShipEmitters.blockChanged(pos.getX(), pos.getY(), pos.getZ());
     }
