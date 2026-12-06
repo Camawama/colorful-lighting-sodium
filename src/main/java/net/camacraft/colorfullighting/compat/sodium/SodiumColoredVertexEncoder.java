@@ -22,16 +22,29 @@ import org.lwjgl.system.MemoryUtil;
  */
 public final class SodiumColoredVertexEncoder implements ChunkVertexEncoder {
     private final ChunkVertexEncoder delegate;
+    private final boolean preserveUpperLightData;
 
-    private SodiumColoredVertexEncoder(ChunkVertexEncoder delegate) {
+    private SodiumColoredVertexEncoder(ChunkVertexEncoder delegate, boolean preserveUpperLightData) {
         this.delegate = delegate;
+        this.preserveUpperLightData = preserveUpperLightData;
     }
 
     public static ChunkVertexEncoder wrap(ChunkVertexEncoder delegate) {
         if (delegate == null || delegate instanceof SodiumColoredVertexEncoder) {
             return delegate;
         }
-        return new SodiumColoredVertexEncoder(delegate);
+        return new SodiumColoredVertexEncoder(delegate, false);
+    }
+
+    /**
+     * Wraps a Sodium 0.6/0.8 vertex encoder while preserving bits 16..31 of {@code a_LightAndData}
+     * (offset +16), e.g. Iris's {@code XHFPTerrainVertex} tangent sign bit and section index.
+     */
+    public static ChunkVertexEncoder wrapPreserveUpper(ChunkVertexEncoder delegate) {
+        if (delegate == null || delegate instanceof SodiumColoredVertexEncoder) {
+            return delegate;
+        }
+        return new SodiumColoredVertexEncoder(delegate, true);
     }
 
     @Override
@@ -59,10 +72,15 @@ public final class SodiumColoredVertexEncoder implements ChunkVertexEncoder {
                 int posLo = (MemoryUtil.memGetInt(vPtr + 4L) & 0x3FFFFFFF)
                         | (((b5 >>> 2) & 3) << 30);
                 int light16 = (r5 & 31) | ((g5 & 31) << 5) | ((b5 & 3) << 10) | ((s4 & 15) << 12);
-                int matByte = (material & 0x0F) | ((face3 & 7) << 4);
-                int lightAndData = (light16 & 0xFFFF)
-                        | ((matByte & 0xFF) << 16)
-                        | ((section & 0xFF) << 24);
+                int lightAndData;
+                if (this.preserveUpperLightData) {
+                    lightAndData = (MemoryUtil.memGetInt(vPtr + 16L) & 0xFFFF0000) | (light16 & 0xFFFF);
+                } else {
+                    int matByte = (material & 0x0F) | ((face3 & 7) << 4);
+                    lightAndData = (light16 & 0xFFFF)
+                            | ((matByte & 0xFF) << 16)
+                            | ((section & 0xFF) << 24);
+                }
 
                 MemoryUtil.memPutInt(vPtr, posHi);
                 MemoryUtil.memPutInt(vPtr + 4L, posLo);

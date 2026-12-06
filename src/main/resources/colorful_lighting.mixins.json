@@ -58,7 +58,17 @@
     "compat.sable.SableEntityRendererMixin",
     "compat.sable.SableFlywheelLightStorageMixin",
     "compat.veil.VeilChunkVertexMixin",
-    "compat.veil.VeilVanillaShaderCompilerMixin"
+    "compat.veil.VeilVanillaShaderCompilerMixin",
+    "compat.iris.CommonTransformerMixin",
+    "compat.iris.IrisCommonUniformsMixin",
+    "compat.iris.IrisMacroInjection",
+    "compat.iris.IrisMixin",
+    "compat.iris.IrisSodiumCoreTransformerMixin",
+    "compat.iris.IrisSodiumTransformerMixin",
+    "compat.iris.IrisXHFPModelVertexTypeMixin",
+    "compat.iris.ShaderPackAccessor",
+    "compat.iris.ShaderPackMixin",
+    "compat.iris.ShaderPropertiesMixin"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -64,17 +64,15 @@ sourceSets.main {
         exclude 'net/camacraft/colorfullighting/compat/distanthorizons/DhCompatImpl.java'
         exclude 'net/camacraft/colorfullighting/compat/distanthorizons/DhTerrainColorShaderProgram.java'
         exclude 'net/camacraft/colorfullighting/compat/hbm/**'
-        exclude 'net/camacraft/colorfullighting/compat/oculus/CommonTransformations.java'
         exclude 'net/camacraft/colorfullighting/compat/oculus/cmd/PackArgumentType.java'
-        exclude 'net/camacraft/colorfullighting/compat/oculus/specific/**'
         exclude 'net/camacraft/colorfullighting/compat/sodium/EmberbiumFadeInProgram.java'
         exclude 'net/camacraft/colorfullighting/compat/valkyrienskies/VsCompatImpl.java'
         exclude 'net/camacraft/colorfullighting/compat/xaero/worldmap/WorldMapColors.java'
         exclude 'net/camacraft/colorfullighting/compat/xaero/worldmap/WorldMapColorTextures.java'
-        exclude 'net/camacraft/colorfullighting/common/accessors/mixin/iris/**'
         exclude 'net/camacraft/colorfullighting/mixin/compat/flopper/**'
         exclude 'net/camacraft/colorfullighting/mixin/compat/hbm/**'
-        exclude 'net/camacraft/colorfullighting/mixin/compat/iris/**'
+        exclude 'net/camacraft/colorfullighting/mixin/compat/iris/IrisChunkRendererMixin.java'
+        exclude 'net/camacraft/colorfullighting/mixin/compat/iris/ProgramMixin.java'
         exclude 'net/camacraft/colorfullighting/mixin/compat/nvidium/**'
         // Exclude legacy 1.20.1 Embeddium/Emberbium/Sodium 0.5 mixins; Phase 2 uses mixin/compat/sodium06/
         exclude 'net/camacraft/colorfullighting/mixin/compat/sodium/**'
@@ -101,6 +99,7 @@ repositories {
 // library) and selectively staged into test-environments/neoforge-1.21.1/game/mods/ at runtime.
 configurations {
     sodiumMod { transitive = false }
+    irisMod { transitive = false }
     createMod { transitive = false }
     sableMod { transitive = false }
     aeronauticsMod { transitive = false }
@@ -110,20 +109,22 @@ def propBool = { String name ->
     project.hasProperty(name) && project.property(name).toString().toBoolean()
 }
 def withFullStack = propBool('withFullStack')
+def withIris = propBool('withIris')
 def withAeronautics = withFullStack || propBool('withAeronautics')
-def withSodium = withFullStack || propBool('withSodium')
+def withSodium = withFullStack || withIris || propBool('withSodium')
 def withCreate = withFullStack || withAeronautics || propBool('withCreate')
 def withSable = withFullStack || withAeronautics || propBool('withSable')
 
 def extractedDepsDir = layout.buildDirectory.dir('extracted-deps')
 def sodiumExtractedModJar = layout.buildDirectory.file('extracted-deps/sodium-neoforge-0.8.13+mc1.21.1-mod.jar')
+def glslTransformerExtractedJar = layout.buildDirectory.file('extracted-deps/glsl-transformer-3.0.0-pre3.jar')
 def flywheelExtractedJar = layout.buildDirectory.file('extracted-deps/flywheel-neoforge-1.21.1-1.0.6.jar')
 def ponderExtractedJar = layout.buildDirectory.file('extracted-deps/ponder-neoforge-1.0.82+mc1.21.1.jar')
 def sableCompanionExtractedJar = layout.buildDirectory.file('extracted-deps/sable-companion-common-1.21.1-1.6.0.jar')
 
 def extractCompatJars = tasks.register('extractCompatJars') {
-    inputs.files(configurations.sodiumMod, configurations.createMod, configurations.sableMod)
-    outputs.files(sodiumExtractedModJar, flywheelExtractedJar, ponderExtractedJar, sableCompanionExtractedJar)
+    inputs.files(configurations.sodiumMod, configurations.irisMod, configurations.createMod, configurations.sableMod)
+    outputs.files(sodiumExtractedModJar, glslTransformerExtractedJar, flywheelExtractedJar, ponderExtractedJar, sableCompanionExtractedJar)
     doLast {
         def extractNested = { File outerJar, Closure<Boolean> matcher, File outFile, boolean fallbackCopy ->
             outFile.parentFile.mkdirs()
@@ -149,6 +150,12 @@ def extractCompatJars = tasks.register('extractCompatJars') {
                 true
         )
         extractNested(
+                configurations.irisMod.singleFile,
+                { String n -> n.startsWith('META-INF/jarjar/glsl-transformer-') && n.endsWith('.jar') },
+                glslTransformerExtractedJar.get().asFile,
+                false
+        )
+        extractNested(
                 configurations.createMod.singleFile,
                 { String n -> n.startsWith('META-INF/jarjar/flywheel-') && n.endsWith('.jar') },
                 flywheelExtractedJar.get().asFile,
@@ -172,17 +179,19 @@ def extractCompatJars = tasks.register('extractCompatJars') {
 def testModsDir = project.file('test-environments/neoforge-1.21.1/game/mods')
 def syncTestMods = tasks.register('syncTestMods') {
     inputs.property('withSodium', withSodium)
+    inputs.property('withIris', withIris)
     inputs.property('withCreate', withCreate)
     inputs.property('withSable', withSable)
     inputs.property('withAeronautics', withAeronautics)
     if (withSodium) inputs.files(configurations.sodiumMod)
+    if (withIris) inputs.files(configurations.irisMod)
     if (withCreate) inputs.files(configurations.createMod)
     if (withSable) inputs.files(configurations.sableMod)
     if (withAeronautics) inputs.files(configurations.aeronauticsMod)
     doLast {
         testModsDir.mkdirs()
         // Remove any previously staged optional test mod jars first so vanilla / partial runs stay clean
-        def managedPrefixes = ['sodium-', 'create-', 'sable-', 'create-aeronautics-']
+        def managedPrefixes = ['sodium-', 'iris-', 'create-', 'sable-', 'create-aeronautics-']
         testModsDir.listFiles()?.each { f ->
             if (f.name.endsWith('.jar') && managedPrefixes.any { f.name.startsWith(it) }) {
                 f.delete()
@@ -193,6 +202,7 @@ def syncTestMods = tasks.register('syncTestMods') {
             new File(testModsDir, jarFile.name).bytes = jarFile.bytes
         }
         if (withSodium) stage(configurations.sodiumMod)
+        if (withIris) stage(configurations.irisMod)
         if (withCreate) stage(configurations.createMod)
         if (withSable) stage(configurations.sableMod)
         if (withAeronautics) stage(configurations.aeronauticsMod)
@@ -210,10 +220,12 @@ tasks.matching { it.name == 'runClient' }.configureEach {
 dependencies {
     // NeoForge 1.21.1 bundles Mixin and MixinExtras natively.
     sodiumMod 'maven.modrinth:sodium:mc1.21.1-0.8.13-neoforge'
+    irisMod 'maven.modrinth:iris:KduFYu4t'
     createMod 'maven.modrinth:create:UjX6dr61'
     sableMod 'maven.modrinth:sable:fg9dTRz9'
     aeronauticsMod 'maven.modrinth:create-aeronautics:demX2roU'
 
+    compileOnly('maven.modrinth:iris:KduFYu4t') { transitive = false }
     compileOnly('maven.modrinth:create:UjX6dr61') { transitive = false }
     compileOnly('maven.modrinth:sable:fg9dTRz9') { transitive = false }
     compileOnly files(extractCompatJars)

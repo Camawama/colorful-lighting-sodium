@@ -8,7 +8,7 @@ import org.spongepowered.asm.mixin.gen.Accessor;
 
 import java.util.function.Function;
 
-@Mixin(ShaderPack.class)
+@Mixin(value = ShaderPack.class, remap = false)
 public interface ShaderPackAccessor {
 	@Accessor
 	ShaderProperties getShaderProperties();

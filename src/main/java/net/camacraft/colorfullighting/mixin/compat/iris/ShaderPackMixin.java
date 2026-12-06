@@ -12,24 +12,26 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.nio.file.Path;
 import java.util.Map;
 
-@Mixin(ShaderPack.class)
+@Mixin(value = ShaderPack.class, remap = false)
 public class ShaderPackMixin implements ResolvedShaderPack {
-	String name = null;
-	Path root;
+	@org.spongepowered.asm.mixin.Unique
+	private String colorfullighting$name = null;
+	@org.spongepowered.asm.mixin.Unique
+	private Path colorfullighting$root;
 	
-	@Inject(at = @At("RETURN"), method = "<init>(Ljava/nio/file/Path;Ljava/util/Map;Lcom/google/common/collect/ImmutableList;)V")
-	public void postInit(Path root, Map changedConfigs, ImmutableList environmentDefines, CallbackInfo ci) {
-		this.root = root;
+	@Inject(at = @At("RETURN"), method = "<init>(Ljava/nio/file/Path;Ljava/util/Map;Lcom/google/common/collect/ImmutableList;Z)V")
+	public void postInit(Path root, Map<?, ?> changedConfigs, ImmutableList<?> environmentDefines, boolean isZip, CallbackInfo ci) {
+		this.colorfullighting$root = root;
 	}
 	
 	@Override
 	public String colorfullighting$getResolvedName() {
-		if (name == null) name = ShaderSpecificPatcher.resolveShader((ShaderPack) (Object) this);
-		return name;
+		if (colorfullighting$name == null) colorfullighting$name = ShaderSpecificPatcher.resolveShader((ShaderPack) (Object) this);
+		return colorfullighting$name;
 	}
 	
 	@Override
 	public Path colorfullighting$path() {
-		return root;
+		return colorfullighting$root;
 	}
 }

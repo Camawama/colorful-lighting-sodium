@@ -45,7 +45,7 @@ import java.util.zip.ZipFile;
 public final class ShaderpackPatchEngine {
     public static final String OUTPUT_SUFFIX = " + ColorfulLighting";
     public static final String MARKER_PATH = "shaders/colorful_lighting_patch.txt";
-    public static final int PATCH_FORMAT_VERSION = 6;
+    public static final int PATCH_FORMAT_VERSION = 7;
 
     /** Pure functions + globals; safe to inject into any stage, guarded against duplicate inclusion. */
     private static final String SHIM = """
@@ -62,7 +62,7 @@ public final class ShaderpackPatchEngine {
                 float cl_y = cl_raw.y;
                 if (cl_x < 0.0) cl_x += 65536.0;
                 if (cl_y < 0.0) cl_y += 65536.0;
-                if (cl_y < 61440.0) return cl_raw;
+                if (cl_y < 32768.0) return cl_raw;
                 float cl_sky4 = mod(cl_y, 16.0);
                 float cl_b = floor(mod(cl_y, 4096.0) * 0.0625);
                 float cl_g = floor(cl_x * 0.00390625);
@@ -74,7 +74,7 @@ public final class ShaderpackPatchEngine {
                     cl_washW = max(0.35, 1.0 - cl_skyWash * cl_sky4 * 0.0666667);
                 }
                 cl_blockW = clamp(cl_m * 0.00392157, 0.0, 1.0) * cl_washW;
-                return vec4(cl_m * 0.94117647 + 8.0, cl_sky4 * 16.0 + 8.0, cl_raw.z, cl_raw.w);
+                return vec4(cl_m * 0.94117647, cl_sky4 * 16.0, cl_raw.z, cl_raw.w);
             }
             #endif
             // <<< Colorful Lighting auto-patch <<<
@@ -348,6 +348,10 @@ public final class ShaderpackPatchEngine {
         // plain assignment (no declaration), block light applied in lib/lighting/forwardLighting.glsl.
         patched += wireBslV8Tint(files, notes);
 
+        // Super Duper Vanilla family: forward shading via blockLightColor in complexShadingForward /
+        // basicShadingForward / gbuffers_weather.
+        patched += wireSuperDuperVanillaTint(files, notes);
+
         // Sildur's Enhanced Default forces torchlight to vec3(emissive_R, emissive_G, emissive_B)
         // (default 3.0/1.5/0.5); the vertex-color tint below cannot survive that blue channel, so
         // fade the color to a neutral white of equal peak while colored block light is present.
@@ -466,6 +470,57 @@ public final class ShaderpackPatchEngine {
                 + fragmentSrc.replace(target, "cl_colorize(blocklightCol) * newLightmap * newLightmap;")));
         notes.add("BSL v8 family: colored block light wired into " + fragmentFile + " (" + wired + " vertex programs)");
         return wired + 1;
+    }
+
+    /**
+     * Super Duper Vanilla: combined VSH/FSH programs under {@code shaders/main/gbuffers/} using
+     * {@code lightMapCoord(cl_decodeLight(gl_MultiTexCoord1)...)} in the vertex stage and multiplying
+     * by {@code blockLightColor} in {@code complexShadingForward.glsl}, {@code basicShadingForward.glsl},
+     * and {@code gbuffers_weather.glsl}.
+     */
+    private static int wireSuperDuperVanillaTint(Map<String, byte[]> files, List<String> notes) {
+        String complexFile = "shaders/lib/lighting/complexShadingForward.glsl";
+        byte[] complexData = files.get(complexFile);
+        if (complexData == null || !text(complexData).contains("* blockLightColor")) return 0;
+
+        Pattern lmLine = Pattern.compile("(?m)^([ \\t]*)(vertexLightMapX?\\s*=\\s*[^;]*cl_decodeLight\\(gl_MultiTexCoord1\\)[^;]*;)");
+        int wired = 0;
+        for (Map.Entry<String, byte[]> entry : files.entrySet()) {
+            String path = entry.getKey();
+            if (!path.startsWith("shaders/main/gbuffers/") && !path.equals("shaders/main/modded/physics_ocean.glsl")) continue;
+            if (!path.endsWith(".glsl")) continue;
+            String src = text(entry.getValue());
+            Matcher m = lmLine.matcher(src);
+            if (!m.find()) continue;
+            StringBuilder sb = new StringBuilder();
+            int last = 0;
+            do {
+                sb.append(src, last, m.end())
+                        .append('\n').append(m.group(1)).append(TINT_WRITE);
+                last = m.end();
+            } while (m.find());
+            sb.append(src, last, src.length());
+            String out = insertAfterHeader(sb.toString(), TINT_VARYING);
+            if (path.equals("shaders/main/gbuffers/gbuffers_weather.glsl") && out.contains("* blockLightColor")) {
+                out = insertAfterHeader(out.replace("* blockLightColor", "* cl_colorize(blockLightColor)"), CL_COLORIZE_FN);
+            }
+            entry.setValue(bytes(out));
+            wired++;
+        }
+        if (wired == 0) return 0;
+
+        int fragPatched = 0;
+        for (String fragFile : new String[]{complexFile, "shaders/lib/lighting/basicShadingForward.glsl"}) {
+            byte[] data = files.get(fragFile);
+            if (data == null) continue;
+            String src = text(data);
+            if (!src.contains("* blockLightColor")) continue;
+            files.put(fragFile, bytes(TINT_VARYING + CL_COLORIZE_FN + "\n"
+                    + src.replace("* blockLightColor", "* cl_colorize(blockLightColor)")));
+            fragPatched++;
+        }
+        notes.add("Super Duper Vanilla family: colored block light wired into " + fragPatched + " shading libs (" + wired + " gbuffers)");
+        return wired + fragPatched;
     }
 
     /**

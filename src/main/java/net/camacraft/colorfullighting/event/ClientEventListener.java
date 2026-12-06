@@ -74,32 +74,31 @@ public class ClientEventListener {
     @SubscribeEvent
     public void onTick(ClientTickEvent.Post event) {
 
-        // Check for Oculus shader state changes
-//        if (OculusCompat.isOculusLoaded()) {
-//            boolean isShaderPackInUse = OculusCompat.isShaderPackInUse();
-//            String packName = isShaderPackInUse ? OculusCompat.getCurrentShaderPackName() : null;
-//            if (isShaderPackInUse != wasShaderPackInUse || !java.util.Objects.equals(packName, lastShaderPackName)) {
-//                wasShaderPackInUse = isShaderPackInUse;
-//                lastShaderPackName = packName;
-//                if (isShaderPackInUse) {
-//                    // Packs carrying the Colorful Lighting patch marker decode the packed
-//                    // lightmap format themselves, so the engine can stay on.
-//                    boolean patched = OculusCompat.isShaderPackPatched(packName);
-//                    ColoredLightEngine.setEnabled(true);
-//                    if (patched) {
-//                        ColorfulLighting.LOGGER.info("Oculus shader '{}' is Colorful Lighting patched, keeping colored lighting enabled", packName);
-//                    } else {
-//                        ColorfulLighting.LOGGER.info("Oculus shader '{}' enabled, disabling colored lighting (no Colorful Lighting patch found)", packName);
-//                    }
-//                } else {
-//                    ColoredLightEngine.setEnabled(true);
-//                    ColorfulLighting.LOGGER.info("Oculus shader disabled, enabling colored lighting");
-//                }
-//                if (Minecraft.getInstance().levelRenderer != null) {
-//                    Minecraft.getInstance().levelRenderer.allChanged();
-//                }
-//            }
-//        }
+        // Check for Iris/Oculus shader state changes
+        if (net.camacraft.colorfullighting.compat.oculus.OculusCompat.isOculusLoaded()) {
+            boolean isShaderPackInUse = net.camacraft.colorfullighting.compat.oculus.OculusCompat.isShaderPackInUse();
+            String packName = isShaderPackInUse ? net.camacraft.colorfullighting.compat.oculus.OculusCompat.getCurrentShaderPackName() : null;
+            if (isShaderPackInUse != wasShaderPackInUse || !java.util.Objects.equals(packName, lastShaderPackName)) {
+                wasShaderPackInUse = isShaderPackInUse;
+                lastShaderPackName = packName;
+                if (isShaderPackInUse) {
+                    int compatStatus = net.camacraft.colorfullighting.compat.oculus.OculusCompat.getCurrentCompatStatus();
+                    if (compatStatus == 0) {
+                        ColoredLightEngine.setEnabled(false);
+                        ColorfulLighting.LOGGER.info("Iris shader '{}' declares colorful_lighting.compat_status=0, disabling colored lighting", packName);
+                    } else {
+                        ColoredLightEngine.setEnabled(true);
+                        ColorfulLighting.LOGGER.info("Iris shader '{}' enabled (compat_status={}), keeping colored lighting enabled", packName, compatStatus);
+                    }
+                } else {
+                    ColoredLightEngine.setEnabled(true);
+                    ColorfulLighting.LOGGER.info("Iris shader disabled, enabling colored lighting");
+                }
+                if (Minecraft.getInstance().levelRenderer != null) {
+                    Minecraft.getInstance().levelRenderer.allChanged();
+                }
+            }
+        }
 
         // Keeps the DH color cache's active-level pointer fresh and autosaves it (no-op without DH)
         DhCompat.clientTick();

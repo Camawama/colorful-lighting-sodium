@@ -76,12 +76,38 @@ public class OculusCompat {
 	}
 	
 	/**
-	 * Whether the given shaderpack carries the Colorful Lighting patch marker, meaning it understands
-	 * the packed colored-lightmap format and the engine can stay enabled while it is active.
+	 * Returns the shaderpack's declared {@code colorful_lighting.compat_status} directive, or {@code -1}
+	 * if unspecified or Iris is not active. Status {@code 0} means explicitly incompatible.
+	 */
+	public static int getCurrentCompatStatus() {
+		if (!isShaderPackInUse()) return -1;
+		try {
+			return IrisStatusProbe.currentCompatStatus();
+		} catch (Throwable ignored) {
+			return -1;
+		}
+	}
+
+	/**
+	 * Whether the given shaderpack can run with Colorful Lighting enabled: true unless the pack
+	 * explicitly marks itself incompatible ({@code colorful_lighting.compat_status=0}), since
+	 * runtime Iris transformations handle unpatched packs automatically.
 	 */
 	public static boolean isShaderPackPatched(String packName) {
-		// TODO(1.21.1): restore Iris ShaderProperties compat-status mixin check when Iris 1.21.1 compat is re-enabled
-		return isShaderLegacyPatched(packName);
+		int status = getCurrentCompatStatus();
+		if (status == 0) return false;
+		if (status >= 1) return true;
+		return true;
+	}
+
+	private static final class IrisStatusProbe {
+		static int currentCompatStatus() {
+			var pack = net.irisshaders.iris.Iris.getCurrentPack();
+			if (pack.isEmpty()) return -1;
+			var props = ((net.camacraft.colorfullighting.mixin.compat.iris.ShaderPackAccessor) pack.get()).getShaderProperties();
+			var val = ((net.camacraft.colorfullighting.common.accessors.mixin.iris.CustomShaderProperties) props).colorfullighting$getCompatStatus();
+			return val.orElse(-1);
+		}
 	}
 	
 	/**

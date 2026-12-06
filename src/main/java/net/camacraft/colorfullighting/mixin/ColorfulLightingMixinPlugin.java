@@ -196,7 +196,13 @@ public class ColorfulLightingMixinPlugin implements IMixinConfigPlugin {
             return hasClass("me.cortex.nvidium.sodiumCompat.NvidiumCompactChunkVertex");
         }
         if (mixinClassName.contains(".iris.")) {
-            // Ensure Iris or Oculus is installed
+            // Ensure Iris or Oculus is installed (and Sodium too for Iris-Sodium terrain mixins)
+            if (mixinClassName.endsWith(".IrisXHFPModelVertexTypeMixin")
+                    || mixinClassName.endsWith(".IrisSodiumTransformerMixin")
+                    || mixinClassName.endsWith(".IrisSodiumCoreTransformerMixin")) {
+                return hasClass("net.irisshaders.iris.Iris")
+                        && hasClass("net.caffeinemc.mods.sodium.client.SodiumClientMod");
+            }
             return hasClass("net.irisshaders.iris.Iris");
         }
         if (mixinClassName.contains(".sodium06.")) {

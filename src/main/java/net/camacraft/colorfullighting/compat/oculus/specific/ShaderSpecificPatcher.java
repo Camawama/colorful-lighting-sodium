@@ -28,7 +28,27 @@ public class ShaderSpecificPatcher {
 		if (value != null) return value;
 		
 		Path pth = ((ResolvedShaderPack) pack).colorfullighting$path();
-		
+		if (pth == null) return "Generic";
+
+		// Super Duper Vanilla: forward shading via lib/lighting/complexShadingForward.glsl + blockLightColor
+		try {
+			Path sdvFwd = pth.resolve("lib/lighting/complexShadingForward.glsl");
+			if (Files.isRegularFile(sdvFwd)) {
+				String fwd = Resources.readStream(Files.newInputStream(sdvFwd));
+				if (fwd.contains("blockLightColor")) {
+					return "SuperDuperVanilla";
+				}
+			}
+			Path sdvTerrain = pth.resolve("main/gbuffers/gbuffers_terrain.glsl");
+			if (Files.isRegularFile(sdvTerrain)) {
+				String t = Resources.readStream(Files.newInputStream(sdvTerrain));
+				if (t.contains("Super Duper Vanilla")) {
+					return "SuperDuperVanilla";
+				}
+			}
+		} catch (Throwable ignored) {
+		}
+
 		Path pth1 = pth.resolve("shaders.settings");
 		
 		try {
@@ -103,7 +123,39 @@ public class ShaderSpecificPatcher {
 		} catch (Throwable ignored) {
 		}
 		
-		return "Other";
+		// Fallback family detection by lighting include structure (works for forks/renamed packs too)
+		try {
+			Path compMain = pth.resolve("lib/lighting/mainLighting.glsl");
+			if (Files.isRegularFile(compMain) && Resources.readStream(Files.newInputStream(compMain)).contains("blocklightCol")) {
+				return "Complementary";
+			}
+			Path bslFwd = pth.resolve("lib/lighting/forwardLighting.glsl");
+			if (Files.isRegularFile(bslFwd) && Resources.readStream(Files.newInputStream(bslFwd)).contains("blocklightCol")) {
+				return "BSL";
+			}
+		} catch (Throwable ignored) {
+		}
+
+		// Detect vanilla-lightmap-sampling packs (uniform sampler2D lightmap;) so CommonTransformations uses
+		// blendLight in fragment without also applying a duplicate vertex-color tint.
+		try {
+			for (String candidate : new String[]{
+					"gbuffers_terrain.fsh", "world0/gbuffers_terrain.fsh",
+					"gbuffers_textured.fsh", "world0/gbuffers_textured.fsh",
+					"program/gbuffers_terrain.glsl"
+			}) {
+				Path p = pth.resolve(candidate);
+				if (Files.isRegularFile(p)) {
+					String txt = Resources.readStream(Files.newInputStream(p));
+					if (txt.contains("sampler2D lightmap")) {
+						return "Lightmap";
+					}
+				}
+			}
+		} catch (Throwable ignored) {
+		}
+
+		return "Generic";
 	}
 	
 	protected static boolean matchReference(String refTo, Expression expression) {
@@ -113,20 +165,30 @@ public class ShaderSpecificPatcher {
 		}
 		return false;
 	}
-	
+
+	/** Whether this pack family consumes {@code cl_blockLightTint} directly in its fragment lighting (so vertex-color tinting is skipped). */
+	public static boolean hasDedicatedFragmentColorizer(String resolvedName) {
+		return "SuperDuperVanilla".equals(resolvedName)
+				|| "Complementary".equals(resolvedName)
+				|| "BSL".equals(resolvedName)
+				|| "Lightmap".equals(resolvedName);
+	}
+
 	public static void runAll(
 			ASTParser t, TranslationUnit tree,
 			Root root, Parameters parameters,
 			boolean core, PatchShaderType type
 	) {
+		if (Iris.getCurrentPack().isEmpty()) return;
 		ShaderPack pack = Iris.getCurrentPack().get();
-		// TODO: check resolved shader name, run patches
-		
+
 		String name = ((ResolvedShaderPack) pack).colorfullighting$getResolvedName();
-		
+
 		switch (name) {
+			case "SuperDuperVanilla":
+				SuperDuperVanillaPatcher.patchSuperDuperVanilla(t, tree, root, parameters, core, type);
+				break;
 			case "Sildur's Vibrant":
-//				SildursVibrantPatcher.patchSildursVibrant(t, tree, root, parameters, core, type);
 				break;
 			case "Complementary":
 				ComplementaryPatcher.patchComplementary(t, tree, root, parameters, core, type);

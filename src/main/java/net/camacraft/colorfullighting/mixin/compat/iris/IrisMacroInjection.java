@@ -15,7 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 // https://github.com/djefrey/Colorwheel/blob/1.20.1/dev/common/src/main/java/dev/djefrey/colorwheel/mixin/iris/StandardMacrosMixin.java#L5
-@Mixin(StandardMacros.class)
+@Mixin(value = StandardMacros.class, remap = false)
 public class IrisMacroInjection {
 	@Shadow
 	private static void define(List<StringPair> defines, String key) {
