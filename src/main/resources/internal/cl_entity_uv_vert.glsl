@@ -58,7 +58,8 @@ float cl_entityUv(vec3 rel) {
     }
     if (cl_dynUvBits.x != 0 || cl_dynUvBits.y != 0) {
         for (int i = 0; i < cl_dynCount; i++) {
-            if ((((i < 32 ? cl_dynUvBits.x : cl_dynUvBits.y) >> (i & 31)) & 1) == 0) continue;
+            int uvWord = i < 32 ? cl_dynUvBits.x : cl_dynUvBits.y;
+            if (((uvWord >> (i & 31)) & 1) == 0) continue;
             vec4 p = cl_dynPos[i];
             vec3 d = rel - p.xyz;
             float range = cl_dynColor[i].w;
@@ -78,7 +79,8 @@ float cl_entityUv(vec3 rel) {
                 l = level * (remaining / range) * cone;
             } else {
                 float stretch = dir.x > 0.0 ? dir.x : 1.0;
-                remaining = level * stretch - (falloff > 0.5 ? sqrt(dist2) : abs(d.x) + abs(d.y) + abs(d.z));
+                float distVal = falloff > 0.5 ? sqrt(dist2) : (abs(d.x) + abs(d.y) + abs(d.z));
+                remaining = level * stretch - distVal;
                 l = remaining / stretch;
             }
             if (l <= 0.0) continue;

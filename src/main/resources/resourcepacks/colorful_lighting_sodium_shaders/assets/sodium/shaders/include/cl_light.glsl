@@ -76,7 +76,8 @@ vec3 cl_dynamicLightRange(vec3 wrel, vec3 normal, int from, int to) {
         float falloff = floor(p.w / 32.0);
         float level = p.w - falloff * 32.0;
         vec4 dir = cl_dynDir[i];
-        bool absorbs = (((i < 32 ? cl_dynAbsBits.x : cl_dynAbsBits.y) >> (i & 31)) & 1) != 0;
+        int absWord = i < 32 ? cl_dynAbsBits.x : cl_dynAbsBits.y;
+        bool absorbs = ((absWord >> (i & 31)) & 1) != 0;
         bool offShips = dir.w >= 1.0 && dir.y > 1.5;
         if (dir.w >= 1.0 && dir.y > 0.5 && !offShips && cl_onShip < 0.5) continue;
         if (offShips && cl_onShip > 0.5 && !absorbs) continue;
@@ -91,7 +92,8 @@ vec3 cl_dynamicLightRange(vec3 wrel, vec3 normal, int from, int to) {
             l = level * (remaining / range) * cone;
         } else {
             float stretch = dir.x > 0.0 ? dir.x : 1.0;
-            remaining = level * stretch - (falloff > 0.5 ? sqrt(dist2) : abs(d.x) + abs(d.y) + abs(d.z));
+            float distVal = falloff > 0.5 ? sqrt(dist2) : (abs(d.x) + abs(d.y) + abs(d.z));
+            remaining = level * stretch - distVal;
             l = remaining / stretch;
         }
         if (l <= 0.0) continue;
@@ -110,7 +112,8 @@ vec3 cl_dynamicLightRange(vec3 wrel, vec3 normal, int from, int to) {
             continue;
         }
 #ifdef CL_BLACKLIGHT
-        if ((((i < 32 ? cl_dynUvBits.x : cl_dynUvBits.y) >> (i & 31)) & 1) != 0) {
+        int uvWord = i < 32 ? cl_dynUvBits.x : cl_dynUvBits.y;
+        if (((uvWord >> (i & 31)) & 1) != 0) {
             cl_uvAcc = max(cl_uvAcc, max(light.r, max(light.g, light.b)) / max(max(c.r, max(c.g, c.b)), 1.0e-3));
         }
 #endif

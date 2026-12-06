@@ -45,6 +45,9 @@ public abstract class ShaderLoaderMixin {
     private static final Pattern COLORFULLIGHTING$MAIN = Pattern.compile("void\\s+main\\s*\\(\\s*(?:void)?\\s*\\)");
 
     @Unique
+    private static final Pattern COLORFULLIGHTING$V_COLOR_WORD = Pattern.compile("\\bv_Color\\b");
+
+    @Unique
     private static final Pattern COLORFULLIGHTING$VERT_LIGHT_ASSIGN = Pattern.compile(
             "v_Color\\s*=\\s*_vert_color\\s*\\*\\s*texture\\s*\\(\\s*u_LightTex\\s*,\\s*_vert_tex_light_coord\\s*\\)\\s*;"
     );
@@ -210,12 +213,16 @@ public abstract class ShaderLoaderMixin {
 
     @Unique
     private static String colorfullighting$patchFragmentShader(ResourceLocation id, String source) {
-        if (source.contains("cl_mainInner")) {
+        if (source.contains("cl_litColor") || source.contains("COLORFUL_LIGHTING_MOD_PRESENT")) {
             return source;
         }
-        if (!FragmentSpots.ENABLED) {
+
+        boolean dynamic = DynamicLightsCompat.hasExternalProviders();
+        boolean blacklight = ColorfulLightingConfig.blacklight()
+                && (dynamic || !Config.uvBlocks().isEmpty());
+        if ((!dynamic && !blacklight) || (!FragmentSpots.ENABLED && !blacklight)) {
             FragmentSpots.markPatched(false);
-            return source;
+            return colorfullighting$insertAfterVersion(source, colorfullighting$buildDefines(false, source));
         }
 
         Matcher main = COLORFULLIGHTING$MAIN.matcher(source);
@@ -225,23 +232,44 @@ public abstract class ShaderLoaderMixin {
             return source;
         }
 
+        String afterMain = source.substring(main.end());
+        Matcher vColorMatcher = COLORFULLIGHTING$V_COLOR_WORD.matcher(afterMain);
+        int vColorCount = 0;
+        while (vColorMatcher.find()) {
+            vColorCount++;
+        }
+        if (vColorCount == 0) {
+            FragmentSpots.markPatched(false);
+            COLORFULLIGHTING$LOGGER.warn("Colorful Lighting: {} does not read v_Color in main(); fragment spot lights disabled", id);
+            return source;
+        }
+
+        // Rewrite v_Color references directly instead of emitting `#define v_Color cl_color`.
+        // Veil's SodiumShaderProcessor (glsl-processor) hoists all `#define` directives to the top
+        // of the shader, which would rename `in vec4 v_Color;` to `in vec4 cl_color;` and fail
+        // compilation. When v_Color is read once (stock Sodium), keeping main() unwrapped also
+        // preserves its leading `lodBias` declaration for Veil's dynamic-buffer preprocessor.
         StringBuilder out = new StringBuilder(source.length() + 512);
         out.append(source, 0, main.start());
         out.append("\n#ifdef CL_DYNAMIC_LIGHTS\n");
         out.append("#import <sodium:include/cl_light.glsl>\n");
         out.append("#import <sodium:include/cl_light_frag.glsl>\n");
         out.append("#endif\n");
-        out.append("void cl_mainInner()");
-        out.append(source, main.end(), source.length());
-        out.append("\nvoid main() {\n");
-        out.append("#ifdef CL_FRAG_LIGHT\n");
-        out.append("    cl_color = cl_litColor();\n");
-        out.append("#endif\n");
-        out.append("    cl_mainInner();\n");
-        out.append("}\n");
+        if (vColorCount == 1) {
+            out.append(source, main.start(), main.end());
+            out.append(COLORFULLIGHTING$V_COLOR_WORD.matcher(afterMain).replaceFirst("cl_litColor()"));
+        } else {
+            out.append("vec4 cl_color;\n");
+            out.append("void cl_mainInner()");
+            out.append(COLORFULLIGHTING$V_COLOR_WORD.matcher(afterMain).replaceAll("cl_color"));
+            out.append("\nvoid main() {\n");
+            out.append("    cl_color = cl_litColor();\n");
+            out.append("    cl_mainInner();\n");
+            out.append("}\n");
+        }
 
         String result = colorfullighting$insertAfterVersion(out.toString(), colorfullighting$buildDefines(false, source));
-        FragmentSpots.markPatched(true);
+        FragmentSpots.markPatched(FragmentSpots.ENABLED);
         COLORFULLIGHTING$LOGGER.info("Colorful Lighting: patched Sodium fragment shader {}", id);
         return result;
     }

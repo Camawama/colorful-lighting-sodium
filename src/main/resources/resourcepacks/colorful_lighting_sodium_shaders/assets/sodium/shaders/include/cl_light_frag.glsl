@@ -1,6 +1,5 @@
 // Colorful Lighting fragment include for Sodium 0.6+ / 0.8+: spot lights & blacklight.
 #ifdef CL_DYNAMIC_LIGHTS
-#define CL_FRAG_LIGHT
 uniform sampler2D u_LightTex;
 
 in vec3 cl_v_Wrel;
@@ -8,8 +7,6 @@ in vec3 cl_v_Normal;
 in vec4 cl_v_Base;
 in vec4 cl_v_Vert;
 in vec3 cl_v_Abs;
-
-vec4 cl_color;
 
 #ifdef CL_BLACKLIGHT
 in float cl_v_Uv;
@@ -81,7 +78,8 @@ vec4 cl_litColor() {
         float sky = max(cl_v_Base.a - darkest * (15.0 / 255.0), 0.0);
         if (lit != base || darkest > 0.0) {
             vec3 more = cl_lightmapAt(u_LightTex, sky, lit) - cl_lightmapAt(u_LightTex, cl_v_Base.a, base);
-            col.rgb = max(col.rgb + cl_v_Vert.rgb * (darkest > 0.0 ? more : max(more, vec3(0.0))), vec3(0.0));
+            vec3 delta = darkest > 0.0 ? more : max(more, vec3(0.0));
+            col.rgb = max(col.rgb + cl_v_Vert.rgb * delta, vec3(0.0));
         }
     }
 #if defined(CL_BLACKLIGHT) && defined(CL_FRAG_ALBEDO)
@@ -92,6 +90,4 @@ vec4 cl_litColor() {
 #endif
     return col;
 }
-
-#define v_Color cl_color
 #endif
