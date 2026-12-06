@@ -188,7 +188,7 @@ public final class ShipEmitters {
                 matrices[o + row] = (float) a;
                 matrices[o + 4 + row] = (float) b;
                 matrices[o + 8 + row] = (float) c;
-                matrices[o + 12 + row] = (float) (a * cam.x + b * cam.y + c * cam.z + d - corner[row]);
+                matrices[o + 12 + row] = (float) ((a * cam.x + b * cam.y + c * cam.z) + (d - corner[row]));
             }
             matrices[o + 3] = 0f;
             matrices[o + 7] = 0f;
