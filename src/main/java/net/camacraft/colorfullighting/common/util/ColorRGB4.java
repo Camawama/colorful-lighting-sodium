@@ -106,6 +106,19 @@ public class ColorRGB4 {
         );
     }
 
+    /** The per-channel average of two colours, rounded up (2.14.8: two filters that each take half the light). */
+    public static ColorRGB4 average(ColorRGB4 a, ColorRGB4 b) {
+        return fromRGB4((a.red4 + b.red4 + 1) / 2, (a.green4 + b.green4 + 1) / 2, (a.blue4 + b.blue4 + 1) / 2);
+    }
+
+    /** The colour scaled so its brightest channel is 15 (a hue; white for black). */
+    public static ColorRGB4 normalized(ColorRGB4 color) {
+        int max = Math.max(color.red4, Math.max(color.green4, color.blue4));
+        if (max >= 15) return color;
+        if (max <= 0) return WHITE;
+        return fromRGB4(Math.round(color.red4 * 15f / max), Math.round(color.green4 * 15f / max), Math.round(color.blue4 * 15f / max));
+    }
+
     /** Blends toward white: strength 1 = the color itself, 0 = white. */
     public static ColorRGB4 towardWhite(ColorRGB4 color, float strength) {
         return fromRGB4(

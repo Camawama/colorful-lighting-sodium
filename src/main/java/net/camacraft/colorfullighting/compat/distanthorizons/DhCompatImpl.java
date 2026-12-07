@@ -105,6 +105,55 @@ final class DhCompatImpl {
     static boolean isTexturedLodContract() { return texturedLodContract; }
 
     /**
+     * Set when DH ships the 3.4.0+ terrain shader: block models and sloped water, drawn from a 24-byte vertex format with
+     * {@code offsetData} and {@code uvNormal} after the 16 bytes of 3.2 whenever no shader pack is in use (2.14.9).
+     */
+    private static volatile boolean modelOffsetContract;
+
+    static boolean isModelOffsetContract() { return modelOffsetContract; }
+
+    // DH 3.4's render definition, by reflection (CL compiles against DhApi 7.0, which has neither the field nor the enum):
+    // DhApiRenderParam.renderDefinition.getTerrainVertexFormat().bytesPerVertex
+    private static java.lang.reflect.Field renderDefinitionField;
+    private static java.lang.reflect.Method terrainVertexFormatMethod;
+    private static java.lang.reflect.Field bytesPerVertexField;
+    private static volatile boolean loggedVertexFormat;
+
+    /** Resolves the render definition's vertex format accessors; false when this DH has none of them. */
+    private static boolean resolveVertexFormatAccess() {
+        try {
+            renderDefinitionField = com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhApiRenderParam.class
+                    .getField("renderDefinition");
+            terrainVertexFormatMethod = renderDefinitionField.getType().getMethod("getTerrainVertexFormat");
+            bytesPerVertexField = terrainVertexFormatMethod.getReturnType().getField("bytesPerVertex");
+            return true;
+        } catch (Throwable t) {
+            renderDefinitionField = null;
+            terrainVertexFormatMethod = null;
+            bytesPerVertexField = null;
+            ColorfulLighting.LOGGER.warn("[DH] this Distant Horizons draws block models but has no render definition's vertex format to read ({})", t.toString());
+            return false;
+        }
+    }
+
+    /**
+     * The size of one vertex in the LOD buffers DH draws this pass: 16 bytes before DH 3.4 and under a shader pack, 24 for
+     * DH 3.4's format with sub-block offsets. Render thread, once a pass set-up.
+     */
+    static int vertexStride(com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhApiRenderParam param) throws ReflectiveOperationException {
+        if (!modelOffsetContract || renderDefinitionField == null) return 16;
+        Object definition = renderDefinitionField.get(param);
+        if (definition == null) return 16;
+        Object format = terrainVertexFormatMethod.invoke(definition);
+        int stride = format == null ? 16 : bytesPerVertexField.getInt(format);
+        if (!loggedVertexFormat) {
+            loggedVertexFormat = true;
+            ColorfulLighting.LOGGER.info("[DH] LOD vertex format {} ({} bytes)", format, stride);
+        }
+        return stride;
+    }
+
+    /**
      * Our override replicates the exact vertex contract of DH's terrain shader (buffer-local
      * uvec4 positions plus a uModelOffset uniform). Two known layouts carry it:
      * DH 3.1.2 at {@code shared/gl/standard.vert}, and DH 3.2.0 at {@code terrain/gl/vert.vert}
@@ -128,14 +177,18 @@ final class DhCompatImpl {
             boolean hasModelOffset = vert.contains("uModelOffset");
             boolean hasUvecPosition = vert.contains("uvec4 vPosition");
             texturedLodContract = vert320 != null && vert320.contains("irisData");
-            shaderContractOk = hasModelOffset && hasUvecPosition;
+            // DH 3.4: block models and sloped water, a second vertex format whose stride the render definition gives
+            boolean offsets = vert320 != null && vert320.contains("offsetData") && vert320.contains("uvNormal");
+            modelOffsetContract = offsets;
+            boolean formatKnown = !offsets || resolveVertexFormatAccess();
+            shaderContractOk = hasModelOffset && hasUvecPosition && formatKnown;
             ColorfulLighting.LOGGER.info(
-                    "[DH] terrain shader contract check: {} layout, {} bytes, uModelOffset={}, uvec4 vPosition={}, texturedLods={}",
+                    "[DH] terrain shader contract check: {} layout, {} bytes, uModelOffset={}, uvec4 vPosition={}, texturedLods={}, blockModels={}",
                     vert320 != null ? "3.2 (terrain/gl)" : "3.1 (shared/gl)",
-                    vert.length(), hasModelOffset, hasUvecPosition, texturedLodContract);
+                    vert.length(), hasModelOffset, hasUvecPosition, texturedLodContract, offsets);
             if (!shaderContractOk) {
                 ColorfulLighting.LOGGER.warn(
-                        "[DH] this Distant Horizons version uses a different terrain shader contract than the supported ones (DH 3.1.2 / 3.2.0); colored LOD lighting stays off to avoid misrendering LODs");
+                        "[DH] this Distant Horizons version uses a different terrain shader contract than the supported ones (DH 3.1.2 to 3.4.0); colored LOD lighting stays off to avoid misrendering LODs");
             }
         } catch (Exception e) {
             shaderContractOk = false;
@@ -189,7 +242,7 @@ final class DhCompatImpl {
             return "Distant Horizons' API version is unsupported (needs DhApi " + DhCompat.SUPPORTED_API_MAJOR + "+, e.g. DH 3.1.2)";
         }
         if (enable && !shaderContractOk) {
-            return "This Distant Horizons version's terrain shader differs from the supported one (DH 3.1.2); colored LOD lighting would misrender, staying off";
+            return "This Distant Horizons version's terrain shader differs from the supported ones (DH 3.1.2 to 3.4.0); colored LOD lighting would misrender, staying off";
         }
         if (enable && overrideProgram != null && overrideProgram.hasFailed()) {
             // Re-binding would hand DH a program whose bind() no-ops, drawing no LODs at all.

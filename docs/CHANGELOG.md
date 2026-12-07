@@ -6,6 +6,49 @@ Planned
 - keep Valkyrien Skies compatibility on every version where VS exists
 - add Sable / Create Aeronautics compatibility alongside Valkyrien Skies where possible
 
+2026-12-07 (2.14.9)
+- Distant Horizons 3.4.0 support. DH 3.4 draws block models (stairs, slabs, fences, flowers, torches) and sloped water, and without a
+  shader pack its LODs use a new 24-byte vertex format (`offsetData`: a sub-block offset in 256ths and flags, `uvNormal`: a model's
+  texture position) instead of 16 bytes; the coloured LOD program read every buffer at 16 bytes a vertex, so the LODs came out as
+  garbage. The program now reads the format from DH's render definition each pass (16 bytes under a shader pack, 24 without), keeps
+  a vertex array for each as DH does, and its shaders do what DH 3.4's do: the sub-block offsets, signed model positions, flat
+  models pulled a thousandth toward the camera (only where they are drawn: the colour is looked up on the block), models on their
+  own texture positions with their clear texels cut out, and the block atlas sampled through its mips as DH 3.4 samples it (its
+  mips now end at one block). DH 3.1 to 3.3 draw as before (the tile's full-size texel, no offsets). A DH whose shader has the
+  block-model inputs but no render definition to read leaves coloured LODs off instead of drawing them wrong.
+
+2026-12-05 (2.14.8)
+- Water tints light by depth instead of per block crossed. The water filter multiplied the light's colour on every block of water it
+  crossed, in the engine's four bits a channel, so each block took a level off the red and green on top of the level the water
+  absorbs: a hollow cube of glowstone filled with water went olive three blocks in and blue in the middle, and where light from
+  two walls met the colours added up to purple. A new filter mode, `depth` (`"biome_water;1;depth;0.75"`, the default for water):
+  the light keeps its colour at full brightness and takes the water's colour (the biome's, at the given share) as it fades, each
+  channel's ceiling moving from the light's level toward the water's hue with the levels lost, and never below the level itself
+  (where the ceilings would cut the brightest channel the hue moves and the brightness stays: the absorption is what dims); the
+  same answer for a given level however many blocks were crossed, so the rounding never adds up. A lit pool stays as bright as
+  vanilla's and in its lamps' colour, deep water goes blue: the middle of a glowstone pool, four blocks from every wall, is
+  level 11 in glowstone's yellow (10, 11, 0 in the engine's levels), where the per-block multiply left about (1, 4, 0). `multiply` and `clamp` are as they were. The dynamic lights' block
+  volume takes the share that reaches the water's colour over fifteen blocks, in eight bits.
+- A framed block (Framed Blocks) broken or placed relights at once. A frame of red glass broken is, to vanilla, a block with
+  glass's light properties turned to air: no light check fires, and the light beyond it stayed red until something else relit it.
+- Framed double blocks (double slabs, panels, corners...) filter by the camo each face shows: light coming down through a double
+  slab of red glass over blue glass is clamped by the red half entering and the blue half leaving, so nothing of it gets through,
+  as with two blocks of glass; where a face shows both halves (a double slab's sides, a double panel's top) each camo filters half
+  the light: the average of the two colours, the stronger absorption. A half without a camo counts as the other half alone.
+- Expanded Storage's double chests (two wide, two high, two deep) were drawn black: its chest renderer combines the two halves'
+  light as vanilla's `BrightnessCombiner` does, taking each half's packed light apart with `LightTexture.block` and `sky` and
+  packing the larger nibbles again, which reads the colour bytes as the block nibble and samples the lightmap off its edge. The
+  combiner now answers the coloured maximum of the two halves (`mixin.compat.expandedstorage`, applied only with Expanded Storage),
+  as `BrightnessCombinerMixin` does for vanilla's double chests.
+- Smooth lighting holds a neighbour's sky light to a level above the face's own cell as it already held block light
+  (`smoothLightStaysBehindBlockers`): sky light loses a level a block sideways too, so a neighbour's sky light brighter than that
+  came round something that stops it. A room walled with vertical slabs had daylight bleeding onto its inside corners: the slab
+  cells' open halves hold the outside light and the corner vertices averaged it in. The bound now also applies where none of the
+  four samples is coloured (a room by day with no lamp), on vanilla's nibbles. In such a room the inside corner is now as dark as
+  its walls (brightness 1 of 255 against 1; without the mod 62 against 4).
+- Entity colours: a magma cube glows the colour of fire (`#ff6e1a`) instead of white; a wither skull, a shulker bullet and a small
+  fireball have colours; Spelunkery's thrown glowstick glows in its dye's colour (`spelunkery:glowstick` by its `GlowstickColor`).
+
 2026-11-30 (2.14.7)
 - Framed Blocks: a framed block lights as the block in it (its camo). A framed trapdoor or door with glass in it stopped
   light like a wooden one: their panel stops light unless a filter is set for the block's id, and the frame's id has
@@ -415,7 +458,7 @@ Planned
   uploaded as a 96-block RGBA8 3D texture on unit 12 (the box that changed) for the terrain and Flywheel shaders, which sample it trilinearly half a
   block out along the face's normal, as smooth lighting reads the blocks in front of a face. This replaces 2.8.1's straight-line march from each
   vertex to each light, which gave hard shadows with jagged edges and black behind every wall where Minecraft's own light wraps a corner and fades
-  (Lively Lighting's client module, the owner's screenshots of 2026-11-09). A spot light is propagated the same and cut by its cone where it is
+  (Lively Lighting's client module, screenshots from play of 2026-11-09). A spot light is propagated the same and cut by its cone where it is
   written; a light whose cell is outside the cube, and points outside the cube, keep the straight-line falloff (no occlusion). The CPU samples
   (entities, block entities, particles) read the same array.
 - The block volume (`VoxelOcclusion`) is 96 blocks a side (was 64: at 30 blocks a wall could lie outside it and stop nothing), reads chunk sections

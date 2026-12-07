@@ -86,29 +86,43 @@ public abstract class SodiumAoFaceDataMixin implements SodiumAoFaceDataExtension
      * blocks keep their glow (their colour is not light that travelled).
      */
     @Unique
-    private int getReachingNeighborLight(LightDataAccess cache, ColoredLightEngine.SectionCursor cursor, int limit8, int x, int y, int z) {
+    private int getReachingNeighborLight(LightDataAccess cache, ColoredLightEngine.SectionCursor cursor, int limit8, int skyLimit4, int x, int y, int z) {
         int packed = getBaseColoredLight(cache, cursor, x, y, z);
         if (LightDataAccess.unpackEM(cache.get(x, y, z))) {
             return packed;
         }
-        return limitBlockLight(packed, limit8);
+        return limitLight(packed, limit8, skyLimit4);
     }
 
     /** Scales a sample's block light down (hue kept) so its brightest channel is at most {@code limit8}. */
     @Unique
-    private static int limitBlockLight(int packed, int limit8) {
+    /**
+     * The block light scaled down (hue kept) so its brightest channel is at most {@code limit8}, and the sky light to at most
+     * {@code skyLimit4} (2.14.8: sky light loses a level a block sideways as block light does, so a neighbour's sky light brighter
+     * than that came round something that stops it: daylight bled onto the inside corner of a room walled with vertical slabs).
+     */
+    private static int limitLight(int packed, int limit8, int skyLimit4) {
         int r = SodiumPackedLightData.unpackRed(packed);
         int g = SodiumPackedLightData.unpackGreen(packed);
         int b = SodiumPackedLightData.unpackBlue(packed);
         int lum = Math.max(r, Math.max(g, b));
-        if (lum <= limit8) {
+        int sky = SodiumPackedLightData.unpackSkyLight(packed);
+        if (lum <= limit8 && sky <= skyLimit4) {
             return packed;
         }
-        int sky = SodiumPackedLightData.unpackSkyLight(packed);
+        sky = Math.min(sky, skyLimit4);
+        if (lum <= limit8) {
+            return SodiumPackedLightData.packData(sky, r, g, b);
+        }
         if (limit8 <= 0) {
             return SodiumPackedLightData.packData(sky, 0, 0, 0);
         }
         return SodiumPackedLightData.packData(sky, r * limit8 / lum, g * limit8 / lum, b * limit8 / lum);
+    }
+
+    /** A level above the brighter of two samples' sky light: as far as a neighbour's sky light can reach the face through the open. */
+    private static int skyReach(int packedA, int packedB) {
+        return Math.min(15, Math.max(SodiumPackedLightData.unpackSkyLight(packedA), SodiumPackedLightData.unpackSkyLight(packedB)) + 1);
     }
 
     /** One light level (8-bit channels) above the brighter of two samples: how bright light can be one block further. */
@@ -267,51 +281,52 @@ public abstract class SodiumAoFaceDataMixin implements SodiumAoFaceDataExtension
         // the brighter of their two edges (getReachingNeighborLight).
         final boolean reach = ColorfulLightingConfig.smoothLightStaysBehindBlockers();
         final int limit = reach ? reachLimit(calm, calm) : Integer.MAX_VALUE;
+        final int skyLimit = reach ? skyReach(calm, calm) : 15;
 
         Direction[] faces = NEIGHBOR_FACES[direction.get3DDataValue()];
 
         final int e0 = cache.get(adjX, adjY, adjZ, faces[0]);
-        final int e0lm = getReachingNeighborLight(cache, cursor, limit, adjX + faces[0].getStepX(), adjY + faces[0].getStepY(), adjZ + faces[0].getStepZ());
+        final int e0lm = getReachingNeighborLight(cache, cursor, limit, skyLimit, adjX + faces[0].getStepX(), adjY + faces[0].getStepY(), adjZ + faces[0].getStepZ());
         final boolean e0op = LightDataAccess.unpackOP(e0);
 
         final int e1 = cache.get(adjX, adjY, adjZ, faces[1]);
-        final int e1lm = getReachingNeighborLight(cache, cursor, limit, adjX + faces[1].getStepX(), adjY + faces[1].getStepY(), adjZ + faces[1].getStepZ());
+        final int e1lm = getReachingNeighborLight(cache, cursor, limit, skyLimit, adjX + faces[1].getStepX(), adjY + faces[1].getStepY(), adjZ + faces[1].getStepZ());
         final boolean e1op = LightDataAccess.unpackOP(e1);
 
         final int e2 = cache.get(adjX, adjY, adjZ, faces[2]);
-        final int e2lm = getReachingNeighborLight(cache, cursor, limit, adjX + faces[2].getStepX(), adjY + faces[2].getStepY(), adjZ + faces[2].getStepZ());
+        final int e2lm = getReachingNeighborLight(cache, cursor, limit, skyLimit, adjX + faces[2].getStepX(), adjY + faces[2].getStepY(), adjZ + faces[2].getStepZ());
         final boolean e2op = LightDataAccess.unpackOP(e2);
 
         final int e3 = cache.get(adjX, adjY, adjZ, faces[3]);
-        final int e3lm = getReachingNeighborLight(cache, cursor, limit, adjX + faces[3].getStepX(), adjY + faces[3].getStepY(), adjZ + faces[3].getStepZ());
+        final int e3lm = getReachingNeighborLight(cache, cursor, limit, skyLimit, adjX + faces[3].getStepX(), adjY + faces[3].getStepY(), adjZ + faces[3].getStepZ());
         final boolean e3op = LightDataAccess.unpackOP(e3);
 
         final int c0lm;
         if (e2op && e0op) {
             c0lm = e0lm;
         } else {
-            c0lm = getReachingNeighborLight(cache, cursor, reach ? reachLimit(e0lm, e2lm) : Integer.MAX_VALUE, adjX + faces[0].getStepX() + faces[2].getStepX(), adjY + faces[0].getStepY() + faces[2].getStepY(), adjZ + faces[0].getStepZ() + faces[2].getStepZ());
+            c0lm = getReachingNeighborLight(cache, cursor, reach ? reachLimit(e0lm, e2lm) : Integer.MAX_VALUE, reach ? skyReach(e0lm, e2lm) : 15, adjX + faces[0].getStepX() + faces[2].getStepX(), adjY + faces[0].getStepY() + faces[2].getStepY(), adjZ + faces[0].getStepZ() + faces[2].getStepZ());
         }
 
         final int c1lm;
         if (e3op && e0op) {
             c1lm = e0lm;
         } else {
-            c1lm = getReachingNeighborLight(cache, cursor, reach ? reachLimit(e0lm, e3lm) : Integer.MAX_VALUE, adjX + faces[0].getStepX() + faces[3].getStepX(), adjY + faces[0].getStepY() + faces[3].getStepY(), adjZ + faces[0].getStepZ() + faces[3].getStepZ());
+            c1lm = getReachingNeighborLight(cache, cursor, reach ? reachLimit(e0lm, e3lm) : Integer.MAX_VALUE, reach ? skyReach(e0lm, e3lm) : 15, adjX + faces[0].getStepX() + faces[3].getStepX(), adjY + faces[0].getStepY() + faces[3].getStepY(), adjZ + faces[0].getStepZ() + faces[3].getStepZ());
         }
 
         final int c2lm;
         if (e2op && e1op) {
             c2lm = e1lm;
         } else {
-            c2lm = getReachingNeighborLight(cache, cursor, reach ? reachLimit(e1lm, e2lm) : Integer.MAX_VALUE, adjX + faces[1].getStepX() + faces[2].getStepX(), adjY + faces[1].getStepY() + faces[2].getStepY(), adjZ + faces[1].getStepZ() + faces[2].getStepZ());
+            c2lm = getReachingNeighborLight(cache, cursor, reach ? reachLimit(e1lm, e2lm) : Integer.MAX_VALUE, reach ? skyReach(e1lm, e2lm) : 15, adjX + faces[1].getStepX() + faces[2].getStepX(), adjY + faces[1].getStepY() + faces[2].getStepY(), adjZ + faces[1].getStepZ() + faces[2].getStepZ());
         }
 
         final int c3lm;
         if (e3op && e1op) {
             c3lm = e1lm;
         } else {
-            c3lm = getReachingNeighborLight(cache, cursor, reach ? reachLimit(e1lm, e3lm) : Integer.MAX_VALUE, adjX + faces[1].getStepX() + faces[3].getStepX(), adjY + faces[1].getStepY() + faces[3].getStepY(), adjZ + faces[1].getStepZ() + faces[3].getStepZ());
+            c3lm = getReachingNeighborLight(cache, cursor, reach ? reachLimit(e1lm, e3lm) : Integer.MAX_VALUE, reach ? skyReach(e1lm, e3lm) : 15, adjX + faces[1].getStepX() + faces[3].getStepX(), adjY + faces[1].getStepY() + faces[3].getStepY(), adjZ + faces[1].getStepZ() + faces[3].getStepZ());
         }
 
         int[] cb = this.lm;

@@ -29,12 +29,18 @@ import java.nio.charset.StandardCharsets;
  * internals are touched; if anything in here fails, {@link #overrideThisFrame()} starts returning
  * false and DH silently falls back to its own shader.
  *
- * <p>Supports DH 3.1.2 and DH 3.2.0. Under 3.2.0 (detected via the shader contract check) the
+ * <p>Supports DH 3.1.2 to 3.4.0. Under 3.2.0 (detected via the shader contract check) the
  * third vertex attribute carries {@code irisData} (face normal + block texture tile id) and DH
  * binds a block texture atlas on texture unit 1; the tile modulation from DH's terrain frag is
  * replicated so textured LODs keep their textures when colored. 3.2.0 also fixed the
  * always-uses-bound-override quirk (it consults {@code overrideThisFrame()}), and its
  * {@code uClipDistance} value is unchanged (nearClipPlane + 16).
+ *
+ * <p>DH 3.4.0 (2.14.9) draws block models and sloped water: without a shader pack its LOD buffers use the 24-byte
+ * {@code POS_META_COLOR_MATERIAL_NORMAL_TEXTURE_OFFSET} vertex format (the 16 bytes below, then {@code offsetData} at 16:
+ * a sub-block offset in 256ths and flags, and {@code uvNormal} at 20: a model's texture position and normal), with a shader
+ * pack the 16-byte one. The format is the render definition's ({@link DhCompatImpl#vertexStride}), read in
+ * {@link #fillUniformData}; each has a vertex array of its own, as in DH.
  *
  * <p>Mirrors {@code GlDhTerrainShaderProgram_forge} (DH 3.1.2, decompiled 2026-08-05):
  * <ul>
@@ -61,6 +67,8 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
     private static final String VERT_PATH = "/assets/colorful_lighting/shaders/dh/colorful_dh_terrain.vert";
     private static final String FRAG_PATH = "/assets/colorful_lighting/shaders/dh/colorful_dh_terrain.frag";
     private static final int VERTEX_STRIDE_BYTES = 16;
+    /** DH 3.4's vertex format with sub-block offsets (block models, sloped water). */
+    private static final int OFFSET_VERTEX_STRIDE_BYTES = 24;
     /** Well clear of unit 0, where DH binds the vanilla lightmap. */
     private static final int NEAR_VOLUME_TEXTURE_UNIT = 4;
     private static final int FAR_VOLUME_TEXTURE_UNIT = 5;
@@ -70,6 +78,10 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
     private volatile boolean failed;
     private int program;
     private int vao;
+    /** The vertex array for DH 3.4's 24-byte format (0 where DH has none). */
+    private int offsetVao;
+    /** The stride of the LOD buffers DH draws this pass (16, or 24 for DH 3.4's offset format), from {@link #fillUniformData}. */
+    private int stride = VERTEX_STRIDE_BYTES;
     /**
      * GL 4.1 {@code glProgramUniform*} writes a uniform on OUR program regardless of which program
      * is bound, so the hot per-buffer paths skip the GL_CURRENT_PROGRAM query + glUseProgram guard
@@ -114,6 +126,8 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
     private static final int BLOCK_ATLAS_TEXTURE_UNIT = 1;
     private int uClBlockAtlas;
     private int uClTexturedLods;
+    private int uClHasOffsetData;
+    private int uClAtlasMips;
 
     private final float[] matrixScratch = new float[16];
 
@@ -178,7 +192,7 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
         try {
             if (boundThisPass && passEvents && !BIND_EACH_BUFFER) return;
             useProgram();
-            GL30.glBindVertexArray(vao);
+            GL30.glBindVertexArray(stride == OFFSET_VERTEX_STRIDE_BYTES ? offsetVao : vao);
             boundThisPass = true;
         } catch (Throwable t) {
             fail("bind", t);
@@ -200,20 +214,26 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
     public void bindVertexBuffer(int vbo) {
         if (!ensureInitialized()) return;
         try {
+            int stride = this.stride;
             if (attribBinding) {
                 // the layout lives on our vertex array (init); only the buffer changes
-                GL43.glBindVertexBuffer(0, vbo, 0, VERTEX_STRIDE_BYTES);
+                GL43.glBindVertexBuffer(0, vbo, 0, stride);
                 return;
             }
             // Pointer state is per-buffer in core GL, so respecify on every buffer like DH's
             // pre-GL43 path does. Our VAO is bound (bind() ran earlier in DH's draw loop).
             GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
-            GL30.glVertexAttribIPointer(0, 4, GL11.GL_UNSIGNED_SHORT, VERTEX_STRIDE_BYTES, 0);
-            GL20.glVertexAttribPointer(1, 4, GL11.GL_UNSIGNED_BYTE, true, VERTEX_STRIDE_BYTES, 8);
+            GL30.glVertexAttribIPointer(0, 4, GL11.GL_UNSIGNED_SHORT, stride, 0);
+            GL20.glVertexAttribPointer(1, 4, GL11.GL_UNSIGNED_BYTE, true, stride, 8);
             if (DhCompatImpl.isTexturedLodContract()) {
                 // DH 3.2: the third attribute (bytes 12-15, unused padding in 3.1.2) carries
                 // irisData — y = face normal index, zw = block texture tile id.
-                GL30.glVertexAttribIPointer(2, 4, GL11.GL_UNSIGNED_BYTE, VERTEX_STRIDE_BYTES, 12);
+                GL30.glVertexAttribIPointer(2, 4, GL11.GL_UNSIGNED_BYTE, stride, 12);
+            }
+            if (stride == OFFSET_VERTEX_STRIDE_BYTES) {
+                // DH 3.4: offsetData (sub-block offset, flags) and uvNormal (model texture position, normal)
+                GL30.glVertexAttribIPointer(3, 4, GL11.GL_UNSIGNED_BYTE, stride, 16);
+                GL30.glVertexAttribIPointer(4, 4, GL11.GL_UNSIGNED_BYTE, stride, 20);
             }
         } catch (Throwable t) {
             fail("bindVertexBuffer", t);
@@ -262,6 +282,14 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
         boundThisPass = false;
         if (!ensureInitialized()) return;
         try {
+            // DH 3.4: the buffers' vertex format is the render definition's (24 bytes without a shader pack)
+            int format = DhCompatImpl.vertexStride(param);
+            if (format != VERTEX_STRIDE_BYTES && (format != OFFSET_VERTEX_STRIDE_BYTES || offsetVao == 0)) {
+                throw new IllegalStateException("Distant Horizons draws a " + format + "-byte vertex format this program does not know");
+            }
+            stride = format;
+            if (uClHasOffsetData >= 0) uniform1i(uClHasOffsetData, format == OFFSET_VERTEX_STRIDE_BYTES ? 1 : 0);
+
             // Keep the colour volume fresh; internally throttled, usually a no-op.
             Vec3 camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
             DhColorVolume volume = DhCompat.getOrCreateVolume();
@@ -335,6 +363,7 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
             }
             uniform1i(uClTexturedLods, textured ? 1 : 0);
             uniform1i(uClBlockAtlas, BLOCK_ATLAS_TEXTURE_UNIT);
+            if (uClAtlasMips >= 0) uniform1i(uClAtlasMips, DhCompatImpl.isModelOffsetContract() ? 1 : 0);
         } catch (Throwable t) {
             fail("fillUniformData", t);
         }
@@ -370,10 +399,12 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
         try {
             if (program != 0) GL20.glDeleteProgram(program);
             if (vao != 0) GL30.glDeleteVertexArrays(vao);
+            if (offsetVao != 0) GL30.glDeleteVertexArrays(offsetVao);
         } catch (Throwable ignored) {
         }
         program = 0;
         vao = 0;
+        offsetVao = 0;
         initialized = false;
     }
 
@@ -416,6 +447,8 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
         GL20.glBindAttribLocation(program, 0, "vPosition");
         GL20.glBindAttribLocation(program, 1, "color");
         GL20.glBindAttribLocation(program, 2, "irisData");
+        GL20.glBindAttribLocation(program, 3, "offsetData");
+        GL20.glBindAttribLocation(program, 4, "uvNormal");
         GL20.glLinkProgram(program);
         GL20.glDetachShader(program, vert);
         GL20.glDetachShader(program, frag);
@@ -452,9 +485,19 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
         uClNightVibrancy = GL20.glGetUniformLocation(program, "uClNightVibrancy");
         uClBlockAtlas = GL20.glGetUniformLocation(program, "uClBlockAtlas");
         uClTexturedLods = GL20.glGetUniformLocation(program, "uClTexturedLods");
+        uClHasOffsetData = GL20.glGetUniformLocation(program, "uClHasOffsetData");
+        uClAtlasMips = GL20.glGetUniformLocation(program, "uClAtlasMips");
 
-        vao = GL30.glGenVertexArrays();
-        GL30.glBindVertexArray(vao);
+        attribBinding = ATTRIB_BINDING && GL.getCapabilities().OpenGL43;
+        vao = createVertexArray(false);
+        // DH 3.4's 24-byte format: a vertex array of its own, as DH keeps one per format
+        offsetVao = DhCompatImpl.isModelOffsetContract() ? createVertexArray(true) : 0;
+    }
+
+    /** A vertex array for DH's 16-byte terrain format, or with {@code offsets} its 24-byte one (DH 3.4). */
+    private int createVertexArray(boolean offsets) {
+        int array = GL30.glGenVertexArrays();
+        GL30.glBindVertexArray(array);
         GL20.glEnableVertexAttribArray(0);
         GL20.glEnableVertexAttribArray(1);
         // Under 3.1.2 the array stays disabled: the bytes at offset 12 are unused padding, and
@@ -462,7 +505,10 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
         if (DhCompatImpl.isTexturedLodContract()) {
             GL20.glEnableVertexAttribArray(2);
         }
-        attribBinding = ATTRIB_BINDING && GL.getCapabilities().OpenGL43;
+        if (offsets) {
+            GL20.glEnableVertexAttribArray(3);
+            GL20.glEnableVertexAttribArray(4);
+        }
         if (attribBinding) {
             // the same layout as bindVertexBuffer's pointers, read from binding point 0
             GL43.glVertexAttribIFormat(0, 4, GL11.GL_UNSIGNED_SHORT, 0);
@@ -473,8 +519,15 @@ public final class DhTerrainColorShaderProgram implements IDhApiShaderProgram {
                 GL43.glVertexAttribIFormat(2, 4, GL11.GL_UNSIGNED_BYTE, 12);
                 GL43.glVertexAttribBinding(2, 0);
             }
+            if (offsets) {
+                GL43.glVertexAttribIFormat(3, 4, GL11.GL_UNSIGNED_BYTE, 16);
+                GL43.glVertexAttribBinding(3, 0);
+                GL43.glVertexAttribIFormat(4, 4, GL11.GL_UNSIGNED_BYTE, 20);
+                GL43.glVertexAttribBinding(4, 0);
+            }
         }
         GL30.glBindVertexArray(0);
+        return array;
     }
 
     private static int compileShader(int type, String source, String name) {

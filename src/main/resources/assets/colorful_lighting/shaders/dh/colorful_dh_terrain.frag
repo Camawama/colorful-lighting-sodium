@@ -1,9 +1,10 @@
 #version 150 core
 
-// Colorful Lighting replacement for Distant Horizons' terrain fragment shader (DH 3.1.2 & 3.2.0).
+// Colorful Lighting replacement for Distant Horizons' terrain fragment shader (DH 3.1.2 to 3.4.0).
 // Recolours the block-light contribution of each LOD fragment using the remembered colour volumes,
 // then applies DH's dithered near fade so the hole around the vanilla render distance matches.
-// Under DH 3.2 with textured LODs enabled it also replicates DH's block-texture tile modulation.
+// Under DH 3.2 with textured LODs enabled it also replicates DH's block-texture tile modulation, and under
+// DH 3.4 its block models' own texture positions and cut-outs.
 
 in vec3 vertexWorldPos;   // camera-relative
 in float vertexYPos;
@@ -12,6 +13,8 @@ in vec2 vertexLightCoord; // x = sky, y = block
 in vec3 vBlockPos;        // DH 3.2 texture UVs
 flat in uint vNormalIndex;
 flat in uint vTextureTileId;
+in vec2 vModelUv;         // DH 3.4 block models
+flat in uint vUsesModelUv;
 
 out vec4 fragColor;
 
@@ -40,6 +43,9 @@ uniform float uClWaterClip;      // with uClHardClip, over 0: translucent LODs d
 // = tile 256, and sampling would be garbage.
 uniform sampler2D uClBlockAtlas; // DH's block texture atlas, bound by DH on unit 1
 uniform int uClTexturedLods;
+// DH 3.4+: its atlas' mips end at one block per texel, so they are sampled as DH samples them; before 3.4 the
+// mips went on past a tile and blended neighbouring tiles, and the tile's full-size texel is read instead
+uniform int uClAtlasMips;
 
 /**
  * Texture coordinate for this fragment, matching how DH bakes block textures (DH 3.2's frag).
@@ -47,7 +53,8 @@ uniform int uClTexturedLods;
  */
 vec2 blockFaceUv()
 {
-    vec3 pos = fract(vBlockPos);
+    // not wrapped here: the caller takes fract() of the result, so the derivatives stay continuous across blocks (DH 3.4)
+    vec3 pos = vBlockPos;
     switch (vNormalIndex)
     {
         case 0u: return vec2(pos.x, 1.0 - pos.z); // down
@@ -194,13 +201,24 @@ void main()
     fragColor = vec4(light, 1.0) * vertexAlbedo;
 
     // DH 3.2 block texture tiles: each tile stores a color ratio relative to the LOD's flat
-    // color (128 = keep base color). Identical math to DH's own frag, applied after our light
-    // tint the same way DH applies it after its lighting.
+    // color (128 = keep base color). Identical math to DH 3.4's own frag (mips chosen from the face
+    // position's derivatives, block models on their own texture positions, their clear texels cut
+    // out), applied after our light tint the same way DH applies it after its lighting.
     if (uClTexturedLods != 0 && vTextureTileId != 0u)
     {
-        ivec2 tileOrigin = ivec2(int(vTextureTileId % 256u), int(vTextureTileId / 256u)) * 16;
-        ivec2 texelPos = tileOrigin + ivec2(clamp(blockFaceUv() * 16.0, 0.0, 15.0));
-        vec4 tile = texelFetch(uClBlockAtlas, texelPos, 0);
+        ivec2 atlasSize = textureSize(uClBlockAtlas, 0);
+        vec2 tileOrigin = vec2(float(vTextureTileId % 256u), float(vTextureTileId / 256u)) * 16.0;
+        // 1.0 would land on the next tile
+        vec2 faceUv = (vUsesModelUv != 0u) ? min(vModelUv, vec2(0.999)) : blockFaceUv();
+        vec2 tileScale = 16.0 / vec2(atlasSize);
+        vec2 uv = tileOrigin / vec2(atlasSize) + fract(faceUv) * tileScale;
+        vec4 tile = uClAtlasMips != 0
+                ? textureGrad(uClBlockAtlas, uv, dFdx(faceUv) * tileScale, dFdy(faceUv) * tileScale)
+                : texelFetch(uClBlockAtlas, ivec2(tileOrigin) + ivec2(clamp(fract(faceUv) * 16.0, 0.0, 15.0)), 0);
+        if (vUsesModelUv != 0u && texelFetch(uClBlockAtlas, ivec2(tileOrigin + faceUv * 16.0), 0).a == 0.0)
+        {
+            discard;
+        }
         vec3 clampedColor = clamp(fragColor.rgb * (tile.rgb * 2.0), 0.0, 1.0);
         fragColor.rgb = mix(fragColor.rgb, clampedColor, tile.a);
     }

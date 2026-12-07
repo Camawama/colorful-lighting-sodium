@@ -381,8 +381,19 @@ public final class VoxelOcclusion {
             return;
         }
         // a framed block (Framed Blocks) tints as the block in it, its camo
-        ColorRGB4 through = Config.getColoredLightTransmittance(accessor, pos,
-                net.camacraft.colorfullighting.compat.framedblocks.FramedCamo.filterState(level, pos, new BlockStateWrapper(state)));
+        var filter = net.camacraft.colorfullighting.compat.framedblocks.FramedCamo.filterState(level, pos, new BlockStateWrapper(state));
+        // a depth filter (2.14.8, water): the slabs multiply per block crossed, so a block takes the share that reaches the filter's
+        // colour at its strength over fifteen blocks, in eight bits (four would lose a level a block)
+        Config.ColorFilter depth = Config.depthFilter(accessor, pos, filter);
+        if (depth != null) {
+            ColorRGB4 color = Config.depthColor(accessor, pos, depth);
+            float k = depth.strength() / 15f;
+            data[i] = (byte) Math.round(255 - (255 - color.red4 * 17) * k);
+            data[i + 1] = (byte) Math.round(255 - (255 - color.green4 * 17) * k);
+            data[i + 2] = (byte) Math.round(255 - (255 - color.blue4 * 17) * k);
+            return;
+        }
+        ColorRGB4 through = Config.getColoredLightTransmittance(accessor, pos, filter);
         data[i] = (byte) (through.red4 * 17);
         data[i + 1] = (byte) (through.green4 * 17);
         data[i + 2] = (byte) (through.blue4 * 17);

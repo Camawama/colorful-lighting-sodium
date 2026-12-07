@@ -61,5 +61,5 @@
   "minecraft:slime_block": "#36ff4d;7",
   "minecraft:honey_block": "#ff9100;7",
 
-  "minecraft:water": "biome_water;1;multiply;0.5"
+  "minecraft:water": "biome_water;1;depth;0.75"
 }

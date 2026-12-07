@@ -891,13 +891,17 @@ public class LightPropagator implements Runnable {
         BlockState sourceBlockState = sourceStateExists ? sourceState.getBlockState() : null;
         boolean sourceOccludes = sourceStateExists && sourceBlockState.useShapeForLightOcclusion();
         boolean sourceDynamic = sourceStateExists && ShapeOcclusion.isDynamicShapeBlocker(sourceBlockState);
-        // A framed block (Framed Blocks) filters as the block in it, its camo (FramedCamo): stained glass in a frame tints.
+        // A framed block (Framed Blocks) filters as the block in it, its camo (FramedCamo): stained glass in a frame tints. A framed
+        // double block filters each face by the camo that face shows (2.14.8), so its exit filter is asked per direction.
+        boolean sourceFramed = sourceStateExists && FramedCamo.isFramed(sourceBlockState);
         BlockStateAccessor sourceFilter = sourceStateExists ? FramedCamo.filterState(level.getLevel(), request.blockPos, sourceState) : null;
         ColorRGB4 sourceBaseTransmittance = sourceStateExists ? Config.getColoredLightTransmittance(level, request.blockPos, sourceFilter) : ColorRGB4.WHITE;
         // Multiplicative filters (e.g. water) tint once on entry into each filtering block;
         // the exit face must not clamp or the tint would double-apply at every interior face.
-        boolean sourceMultiplies = sourceStateExists && !sourceBaseTransmittance.equals(ColorRGB4.WHITE)
-                && Config.isMultiplyFilter(level, request.blockPos, sourceFilter);
+        // A depth filter (2.14.8, water) tints on entry too, by how dim the light has become.
+        Config.ColorFilter sourceConfig = sourceStateExists && !sourceBaseTransmittance.equals(ColorRGB4.WHITE) ? Config.filterAt(level, request.blockPos, sourceFilter) : null;
+        boolean sourceMultiplies = sourceConfig != null && sourceConfig.multiply();
+        boolean sourceDepth = sourceConfig != null && sourceConfig.depth();
 
         for(var direction : Direction.values()) {
             BlockPos neighbourPos = request.blockPos.relative(direction);
@@ -910,7 +914,10 @@ public class LightPropagator implements Runnable {
 
             BlockState neighborBlockState = neighbourState.getBlockState();
             boolean neighbourDynamic = ShapeOcclusion.isDynamicShapeBlocker(neighborBlockState);
-            BlockStateAccessor neighbourFilter = FramedCamo.filterState(level.getLevel(), neighbourPos, neighbourState);
+            // the filter of the face the light enters the neighbour through, and of the face it leaves this cell through
+            BlockStateAccessor neighbourFilter = FramedCamo.filterState(level.getLevel(), neighbourPos, neighbourState, direction.getOpposite());
+            BlockStateAccessor exitFilter = sourceFramed ? FramedCamo.filterState(level.getLevel(), request.blockPos, sourceState, direction) : sourceFilter;
+            ColorRGB4 exitBase = exitFilter == sourceFilter ? sourceBaseTransmittance : Config.getColoredLightTransmittance(level, request.blockPos, exitFilter);
 
             // Override with custom absorption if it's defined.
             // Doors/trapdoors are handled by the panel logic below instead: their filter must
@@ -945,7 +952,7 @@ public class LightPropagator implements Runnable {
             boolean sourcePanelBlocks = sourceDynamic && ShapeOcclusion.panelCoversFace(level.getLevel(), sourceBlockState, request.blockPos, direction);
             boolean neighbourPanelBlocks = neighbourDynamic && ShapeOcclusion.panelCoversFace(level.getLevel(), neighborBlockState, neighbourPos, direction.getOpposite());
             if (sourcePanelBlocks) {
-                lightBlocked = Math.max(lightBlocked, panelBlock(level, request.blockPos, sourceBlockState, sourceFilter));
+                lightBlocked = Math.max(lightBlocked, panelBlock(level, request.blockPos, sourceBlockState, exitFilter));
             }
             if (neighbourPanelBlocks) {
                 lightBlocked = Math.max(lightBlocked, panelBlock(level, neighbourPos, neighborBlockState, neighbourFilter));
@@ -955,13 +962,13 @@ public class LightPropagator implements Runnable {
             // A door/trapdoor tint likewise applies only to light crossing its panel face.
             ColorRGB4 exitTransmittance;
             if (sourceDynamic) {
-                exitTransmittance = sourcePanelBlocks ? sourceBaseTransmittance : ColorRGB4.WHITE;
-            } else if (sourceMultiplies) {
+                exitTransmittance = sourcePanelBlocks ? exitBase : ColorRGB4.WHITE;
+            } else if (sourceMultiplies || sourceDepth) {
                 exitTransmittance = ColorRGB4.WHITE; // tint was already applied entering this block
-            } else if (!sourceBaseTransmittance.equals(ColorRGB4.WHITE)) {
-                exitTransmittance = Config.getColoredLightTransmittance(level, request.blockPos, sourceFilter, direction);
+            } else if (!exitBase.equals(ColorRGB4.WHITE)) {
+                exitTransmittance = Config.getColoredLightTransmittance(level, request.blockPos, exitFilter, direction);
             } else {
-                exitTransmittance = sourceBaseTransmittance;
+                exitTransmittance = exitBase;
             }
             ColorRGB4 entryTransmittance;
             if (neighbourDynamic) {
@@ -969,10 +976,11 @@ public class LightPropagator implements Runnable {
             } else {
                 entryTransmittance = Config.getColoredLightTransmittance(level, neighbourPos, neighbourFilter, direction.getOpposite());
             }
-            boolean entryMultiplies = !neighbourDynamic && !entryTransmittance.equals(ColorRGB4.WHITE)
-                    && Config.isMultiplyFilter(level, neighbourPos, neighbourFilter);
+            Config.ColorFilter entryConfig = !neighbourDynamic && !entryTransmittance.equals(ColorRGB4.WHITE) ? Config.filterAt(level, neighbourPos, neighbourFilter) : null;
+            boolean entryMultiplies = entryConfig != null && entryConfig.multiply();
+            boolean entryDepth = entryConfig != null && entryConfig.depth();
 
-            ColorRGB4 coloredLightTransmittance = ColorRGB4.min(exitTransmittance, entryMultiplies ? ColorRGB4.WHITE : entryTransmittance);
+            ColorRGB4 coloredLightTransmittance = ColorRGB4.min(exitTransmittance, entryMultiplies || entryDepth ? ColorRGB4.WHITE : entryTransmittance);
 
             ColorRGB4 attenuated = attenuateLight(request.lightColor, lightBlocked);
             ColorRGB4 neighbourLightColor = ColorRGB4.fromRGB4(
@@ -982,6 +990,10 @@ public class LightPropagator implements Runnable {
             );
             if (entryMultiplies) {
                 neighbourLightColor = ColorRGB4.mul(neighbourLightColor, entryTransmittance);
+            } else if (entryDepth) {
+                // the water's colour by how dim the light has become here (Config.depthTint); the same for a given level however
+                // many blocks of water were crossed, so the 4-bit rounding never adds up as a per-block multiply's did
+                neighbourLightColor = Config.depthTint(neighbourLightColor, Config.depthColor(level, neighbourPos, entryConfig), entryConfig.strength());
             }
             // if no more color to propagate
             if(neighbourLightColor.red4 == 0 && neighbourLightColor.green4 == 0 && neighbourLightColor.blue4 == 0) continue;

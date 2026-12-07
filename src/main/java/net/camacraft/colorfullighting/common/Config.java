@@ -8,6 +8,7 @@ import net.camacraft.colorfullighting.common.api.ApiProviderRegistry;
 import net.camacraft.colorfullighting.common.config.VariantList;
 import net.camacraft.colorfullighting.common.util.BiomeTint;
 import net.camacraft.colorfullighting.common.util.ColorRGB4;
+import net.camacraft.colorfullighting.compat.framedblocks.FramedCamo;
 import net.camacraft.colorfullighting.common.util.JsonHelper;
 import net.camacraft.colorfullighting.compat.dynamiclights.DynamicLightsCompat;
 import net.minecraft.core.BlockPos;
@@ -298,13 +299,67 @@ public class Config {
         return blockState == null ? defaultValue : getColoredLightTransmittance(level, pos, blockState);
     }
     public static ColorRGB4 getColoredLightTransmittance(@NotNull LevelAccessor level, BlockPos pos, @NotNull BlockStateAccessor blockState) {
+        // a framed double block's face showing both camos (2.14.8): each filters half the light
+        if (blockState instanceof FramedCamo.DoubleCamo both)
+            return ColorRGB4.average(getColoredLightTransmittance(level, pos, both.first), getColoredLightTransmittance(level, pos, both.second));
         VariantList<ColorFilter> config = colorFilters.get(blockState.getBlock());
         if(config == null) return ColorRGB4.WHITE;
         ColorFilter filter = config.resolve(blockState, nbtFor(level, config, pos));
         if(filter == null) return ColorRGB4.WHITE;
+        // a depth filter (2.14.8) tints by how dim the light has become (depthTint); for whoever multiplies per block crossed
+        // instead (the dynamic lights' block volume) this is the per-block share that reaches the filter's colour over 15 blocks
+        if(filter.depth) return ColorRGB4.towardWhite(depthColor(level, pos, filter), filter.strength / 15f);
         if(!filter.biomeWater) return filter.transmittance;
         ColorRGB4 color = BiomeTint.waterColor(level, pos, filter.transmittance);
         return filter.strength < 1.0f ? ColorRGB4.towardWhite(color, filter.strength) : color;
+    }
+
+    /** The filter configured for this block state, or null (2.14.8; one lookup for the mode and the strength). A double camo's first. */
+    @Nullable
+    public static ColorFilter filterAt(@NotNull LevelAccessor level, BlockPos pos, @NotNull BlockStateAccessor blockState) {
+        if (blockState instanceof FramedCamo.DoubleCamo both) blockState = both.first;
+        VariantList<ColorFilter> config = colorFilters.get(blockState.getBlock());
+        if(config == null) return null;
+        return config.resolve(blockState, nbtFor(level, config, pos));
+    }
+
+    /** The depth filter at this block, or null when its filter is none or of another mode (2.14.8). */
+    @Nullable
+    public static ColorFilter depthFilter(@NotNull LevelAccessor level, BlockPos pos, @NotNull BlockStateAccessor blockState) {
+        ColorFilter filter = filterAt(level, pos, blockState);
+        return filter != null && filter.depth ? filter : null;
+    }
+
+    /** A depth filter's colour at full strength (the biome's water colour there, or its own), as a hue with its brightest channel at 15. */
+    public static ColorRGB4 depthColor(@NotNull LevelAccessor level, BlockPos pos, ColorFilter filter) {
+        return filter.biomeWater ? BiomeTint.waterColor(level, pos, filter.transmittance) : ColorRGB4.normalized(filter.transmittance);
+    }
+
+    /**
+     * A depth filter's tint on light crossing into it (2.14.8): the light's level is its brightest channel after the absorption; at
+     * level 15 nothing is taken, and the dimmer the light the nearer each channel's ceiling comes to the filter's colour at
+     * {@code strength}, so a lamp's light keeps its colour for the first blocks of water and takes the water's colour as it fades.
+     * The tint never dims the light (the absorption does that): where the ceilings would cut the brightest channel, every channel
+     * is scaled back up so the level stays, and only the hue moves (a yellow lamp's light goes a little greener in deep water, a
+     * white one blue; a pure red one keeps its red). The same answer for the same level however many blocks were crossed, so
+     * the 4-bit rounding never adds up.
+     */
+    public static ColorRGB4 depthTint(ColorRGB4 light, ColorRGB4 color, float strength) {
+        int level = Math.max(light.red4, Math.max(light.green4, light.blue4));
+        if (level <= 0 || level >= 15 || strength <= 0f) return light;
+        float deep = strength * (15 - level) / 15f;
+        float r = Math.min(light.red4, level * (1f - (1f - color.red4 / 15f) * deep));
+        float g = Math.min(light.green4, level * (1f - (1f - color.green4 / 15f) * deep));
+        float b = Math.min(light.blue4, level * (1f - (1f - color.blue4 / 15f) * deep));
+        float brightest = Math.max(r, Math.max(g, b));
+        if (brightest < level && brightest > 0f) {
+            float scale = level / brightest;
+            r = Math.min(light.red4, r * scale);
+            g = Math.min(light.green4, g * scale);
+            b = Math.min(light.blue4, b * scale);
+        }
+        int ri = Math.round(r), gi = Math.round(g), bi = Math.round(b);
+        return ri == light.red4 && gi == light.green4 && bi == light.blue4 ? light : ColorRGB4.fromRGB4(ri, gi, bi);
     }
 
     /**
@@ -313,9 +368,7 @@ public class Config {
      * returned by {@link #getColoredLightTransmittance}.
      */
     public static boolean isMultiplyFilter(@NotNull LevelAccessor level, BlockPos pos, @NotNull BlockStateAccessor blockState) {
-        VariantList<ColorFilter> config = colorFilters.get(blockState.getBlock());
-        if(config == null) return false;
-        ColorFilter filter = config.resolve(blockState, nbtFor(level, config, pos));
+        ColorFilter filter = filterAt(level, pos, blockState);
         return filter != null && filter.multiply;
     }
 
@@ -358,6 +411,10 @@ public class Config {
     }
 
     public static int getLightAbsorption(@NotNull LevelAccessor level, BlockPos pos, @NotNull BlockStateAccessor blockState) {
+        if (blockState instanceof FramedCamo.DoubleCamo both) {
+            int a = getLightAbsorption(level, pos, both.first), b = getLightAbsorption(level, pos, both.second);
+            return a < 0 || b < 0 ? -1 : Math.max(a, b);
+        }
         VariantList<ColorFilter> config = colorFilters.get(blockState.getBlock());
         if(config == null) return -1;
         ColorFilter filter = config.resolve(blockState, nbtFor(level, config, pos));
@@ -493,18 +550,22 @@ public class Config {
      *                      deepens with distance) instead of the legacy per-channel ceiling clamp
      * @param biomeWater    resolve the color from the biome's water color at the filtering block
      * @param strength      0..1 blend of the (biome) color toward white, applied at lookup time for
-     *                      biome colors; 1 = full color
+     *                      biome colors; 1 = full color. For a depth filter: how much of the color the
+     *                      light takes as it fades (1 = all of it by the time it is gone)
+     * @param depth         tint by how dim the light has become instead of per block crossed (2.14.8,
+     *                      {@link #depthTint}): a lamp's light keeps its colour for its first blocks in the
+     *                      medium and takes the medium's colour as it fades; the colour is kept unsoftened
      *
-     * <p>String syntax: {@code "<color|biome_water>[;<absorption>[;<multiply|clamp>[;<strength>]]]"},
-     * e.g. {@code "biome_water;1;multiply;0.5"}. The array form {@code [r, g, b, absorption]} keeps
+     * <p>String syntax: {@code "<color|biome_water>[;<absorption>[;<multiply|clamp|depth>[;<strength>]]]"},
+     * e.g. {@code "biome_water;1;depth;0.75"}. The array form {@code [r, g, b, absorption]} keeps
      * its legacy clamp behavior.
      */
-    public record ColorFilter(ColorRGB4 transmittance, int absorption, boolean multiply, boolean biomeWater, float strength) {
+    public record ColorFilter(ColorRGB4 transmittance, int absorption, boolean multiply, boolean biomeWater, float strength, boolean depth) {
         /** Fallback water color when the biome is unavailable (vanilla ocean water, normalized). */
         private static final ColorRGB4 WATER_FALLBACK = ColorRGB4.fromRGB8(70, 131, 255);
 
         public ColorFilter(ColorRGB4 transmittance, int absorption) {
-            this(transmittance, absorption, false, false, 1.0f);
+            this(transmittance, absorption, false, false, 1.0f, false);
         }
 
         public static ColorFilter fromJsonElement(JsonElement value) throws IllegalArgumentException {
@@ -522,12 +583,13 @@ public class Config {
             if(color == null) throw new IllegalArgumentException("Invalid color.");
             Integer absorption = getAbsorptionFromJsonElement(value);
 
-            boolean multiply = false;
+            boolean multiply = false, depth = false;
             float strength = 1.0f;
             for (int i = 2; i < args.length; i++) {
                 String arg = args[i].trim();
-                if (arg.equalsIgnoreCase("multiply")) multiply = true;
-                else if (arg.equalsIgnoreCase("clamp")) multiply = false;
+                if (arg.equalsIgnoreCase("multiply")) { multiply = true; depth = false; }
+                else if (arg.equalsIgnoreCase("clamp")) { multiply = false; depth = false; }
+                else if (arg.equalsIgnoreCase("depth")) { depth = true; multiply = false; }
                 else {
                     try {
                         strength = Math.max(0.0f, Math.min(1.0f, Float.parseFloat(arg)));
@@ -536,9 +598,9 @@ public class Config {
                     }
                 }
             }
-            // static colors can be softened once here; biome colors blend at lookup time
-            if (!biomeWater && strength < 1.0f) color = ColorRGB4.towardWhite(color, strength);
-            return new ColorFilter(color, absorption != null ? absorption : -1, multiply, biomeWater, strength);
+            // static colors can be softened once here; biome colors blend at lookup time, and a depth filter keeps its colour
+            if (!biomeWater && !depth && strength < 1.0f) color = ColorRGB4.towardWhite(color, strength);
+            return new ColorFilter(color, absorption != null ? absorption : -1, multiply, biomeWater, strength, depth);
         }
 
         private static ColorRGB4 getColorFromJsonElement(JsonElement value) {

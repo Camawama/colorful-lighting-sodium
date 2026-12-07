@@ -5,6 +5,7 @@ import net.camacraft.colorfullighting.common.ColoredLightEngine;
 import net.camacraft.colorfullighting.common.Config;
 import net.camacraft.colorfullighting.common.accessors.mixin.LevelAttachments;
 import net.camacraft.colorfullighting.common.util.ShapeOcclusion;
+import net.camacraft.colorfullighting.compat.framedblocks.FramedCamo;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
@@ -62,8 +63,11 @@ public abstract class LevelChunkMixin {
         // filter or absorber (stained glass, tinted glass, honey...) swapped for one with none, or another, changes
         // colored light only. Vanilla fires no light check for either, so the engine is told here. Without this,
         // stained glass broken (or placed) left the light beyond it tinted (or untinted) until something else relit it.
+        // A framed block (Framed Blocks) filters as its camo, which its block id doesn't say (2.14.8): a frame of red glass broken
+        // is a block with glass's light properties turned to air, so vanilla fires no light check and the light stayed red.
         if (!ShapeOcclusion.isDynamicShapeBlocker(oldState) && !ShapeOcclusion.isDynamicShapeBlocker(newState)
-                && !Config.filtersOrAbsorbs(oldState) && !Config.filtersOrAbsorbs(newState)) return;
+                && !Config.filtersOrAbsorbs(oldState) && !Config.filtersOrAbsorbs(newState)
+                && !FramedCamo.isFramed(oldState) && !FramedCamo.isFramed(newState)) return;
         // if light properties differ, vanilla (or Starlight) fires a light check and the existing hooks handle it
         if (LightEngine.hasDifferentLightProperties(level, pos, oldState, newState)) return;
 

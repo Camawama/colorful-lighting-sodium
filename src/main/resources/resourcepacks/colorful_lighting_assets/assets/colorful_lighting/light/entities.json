@@ -1,15 +1,40 @@
 {
   "minecraft:creeper": "green",
   "minecraft:blaze": "orange",
+  "minecraft:magma_cube": "#ff6e1a",
   "minecraft:dragon_fireball": "purple",
   "minecraft:allay": "cyan",
   "minecraft:end_crystal": "magenta",
   "minecraft:fireball": "orange",
+  "minecraft:small_fireball": "orange",
   "minecraft:firework_rocket": "white",
   "minecraft:experience_bottle": "lime",
   "minecraft:experience_orb": "lime",
   "minecraft:spectral_arrow": "yellow",
   "minecraft:glow_squid": "cyan",
   "minecraft:vex": "gray",
-  "minecraft:eye_of_ender": "purple"
+  "minecraft:eye_of_ender": "purple",
+  "minecraft:wither_skull": "#b4d2e6",
+  "minecraft:shulker_bullet": "#c89cea",
+  "spelunkery:glowstick": {
+    "default": "lime",
+    "variants": [
+      { "nbt": "{GlowstickColor:0b}", "color": "white" },
+      { "nbt": "{GlowstickColor:1b}", "color": "orange" },
+      { "nbt": "{GlowstickColor:2b}", "color": "magenta" },
+      { "nbt": "{GlowstickColor:3b}", "color": "light_blue" },
+      { "nbt": "{GlowstickColor:4b}", "color": "yellow" },
+      { "nbt": "{GlowstickColor:5b}", "color": "lime" },
+      { "nbt": "{GlowstickColor:6b}", "color": "pink" },
+      { "nbt": "{GlowstickColor:7b}", "color": "gray" },
+      { "nbt": "{GlowstickColor:8b}", "color": "light_gray" },
+      { "nbt": "{GlowstickColor:9b}", "color": "cyan" },
+      { "nbt": "{GlowstickColor:10b}", "color": "purple" },
+      { "nbt": "{GlowstickColor:11b}", "color": "blue" },
+      { "nbt": "{GlowstickColor:12b}", "color": "brown" },
+      { "nbt": "{GlowstickColor:13b}", "color": "green" },
+      { "nbt": "{GlowstickColor:14b}", "color": "red" },
+      { "nbt": "{GlowstickColor:15b}", "color": "gray" }
+    ]
+  }
 }

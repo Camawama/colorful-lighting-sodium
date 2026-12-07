@@ -71,6 +71,7 @@
     "compat.flywheel.GlCompatMixin",
     "compat.flywheel.ColoredLitInstanceMixin",
     "compat.vanillin.VanillinChestVisualMixin",
+    "compat.expandedstorage.ExpandedStorageChestLightMixin",
     "compat.create.ChainConveyorRendererMixin",
     "compat.create.AnimatedSceneElementBaseMixin",
     "compat.create.ShadeSeparatingSuperByteBufferMixin",

@@ -82,12 +82,31 @@ public class PackedLightData {
         data.blue8 = data.blue8 * limit8 / lum;
     }
 
+    /**
+     * A vanilla packed sample (block and sky nibbles) held to what could reach the face through the open: a level above the
+     * reference's block light and sky light (2.14.8; see the coloured path below).
+     */
+    private static int limitVanilla(int packed, int blockLimit4, int skyLimit4) {
+        int block = LightTexture.block(packed), sky = LightTexture.sky(packed);
+        if (block <= blockLimit4 && sky <= skyLimit4) return packed;
+        return LightTexture.pack(Math.min(block, blockLimit4), Math.min(sky, skyLimit4));
+    }
+
     public static int blend(int lightColor0, int lightColor1, int lightColor2, int lightColor3) {
         if (!CLPackedLight.isColored(lightColor0) && !CLPackedLight.isColored(lightColor1) &&
             !CLPackedLight.isColored(lightColor2) && !CLPackedLight.isColored(lightColor3)) {
             if (lightColor0 == 0) lightColor0 = lightColor3;
             if (lightColor1 == 0) lightColor1 = lightColor3;
             if (lightColor2 == 0) lightColor2 = lightColor3;
+            // no coloured light among the four (a room by day): the same bounds as below, on vanilla's nibbles (2.14.8)
+            if (ColorfulLightingConfig.smoothLightStaysBehindBlockers()) {
+                int blockLimit = Math.min(15, LightTexture.block(lightColor3) + 1), skyLimit = Math.min(15, LightTexture.sky(lightColor3) + 1);
+                if (lightColor0 != LightTexture.FULL_BRIGHT) lightColor0 = limitVanilla(lightColor0, blockLimit, skyLimit);
+                if (lightColor1 != LightTexture.FULL_BRIGHT) lightColor1 = limitVanilla(lightColor1, blockLimit, skyLimit);
+                if (lightColor2 != LightTexture.FULL_BRIGHT) lightColor2 = limitVanilla(lightColor2,
+                        Math.min(15, Math.max(LightTexture.block(lightColor0), LightTexture.block(lightColor1)) + 1),
+                        Math.min(15, Math.max(LightTexture.sky(lightColor0), LightTexture.sky(lightColor1)) + 1));
+            }
             return (lightColor0 + lightColor1 + lightColor2 + lightColor3) >> 2 & 0x00FF00FF;
         }
 
@@ -105,11 +124,18 @@ public class PackedLightData {
         // brighter than the brighter edge. Brighter samples came round something that stops light (a
         // beacon walled in tinted glass lit the floor under and round the glass) and are scaled down to
         // that bound. Full-bright (emissive) samples keep their glow.
+        // Sky light too (2.14.8): it loses a level a block sideways as block light does, so an edge brighter than that came
+        // round something that stops it (daylight on the inside corner of a room walled with vertical slabs, through the
+        // slab cells' open halves).
         if (ColorfulLightingConfig.smoothLightStaysBehindBlockers()) {
             int edgeLimit = blockLum(data3) + 17;
-            if (lightColor0 != LightTexture.FULL_BRIGHT) limitBlockLight(data0, edgeLimit);
-            if (lightColor1 != LightTexture.FULL_BRIGHT) limitBlockLight(data1, edgeLimit);
-            if (lightColor2 != LightTexture.FULL_BRIGHT) limitBlockLight(data2, Math.max(blockLum(data0), blockLum(data1)) + 17);
+            int skyLimit = Math.min(15, data3.skyLight4 + 1);
+            if (lightColor0 != LightTexture.FULL_BRIGHT) { limitBlockLight(data0, edgeLimit); data0.skyLight4 = Math.min(data0.skyLight4, skyLimit); }
+            if (lightColor1 != LightTexture.FULL_BRIGHT) { limitBlockLight(data1, edgeLimit); data1.skyLight4 = Math.min(data1.skyLight4, skyLimit); }
+            if (lightColor2 != LightTexture.FULL_BRIGHT) {
+                limitBlockLight(data2, Math.max(blockLum(data0), blockLum(data1)) + 17);
+                data2.skyLight4 = Math.min(data2.skyLight4, Math.min(15, Math.max(data0.skyLight4, data1.skyLight4) + 1));
+            }
         }
 
         int sky = blendChannel(data0.skyLight4, data1.skyLight4, data2.skyLight4, data3.skyLight4);
