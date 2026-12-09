@@ -8,6 +8,10 @@ import me.jellysquid.mods.sodium.client.model.light.data.QuadLightData;
 import me.jellysquid.mods.sodium.client.model.light.smooth.SmoothLightPipeline;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import me.jellysquid.mods.sodium.client.model.quad.ModelQuadView;
+import me.jellysquid.mods.sodium.client.model.quad.properties.ModelQuadFlags;
+import net.camacraft.colorfullighting.common.accessors.mixin.LevelAttachments;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Pseudo;
@@ -145,4 +149,49 @@ public abstract class SodiumSmoothLightPipelineMixin {
         out.lm[i] = SodiumPackedLightData.withFacing(SodiumPackedLightData.packData((int)s, (int)r, (int)g, (int)b),
                 net.camacraft.colorfullighting.compat.dynamiclights.DynamicLightsCompat.facingBits(dir));
     }
+
+    /**
+     * 2.14.11: a quad that is neither aligned to a block face nor parallel to one (the crossed planes of tall grass, ferns,
+     * flowers, sunflowers, lilacs, crops) took its light from the AO face data of four block faces, so the two halves of a double
+     * plant, each blended from its own block's rows of cells, met at a seam of light. Each vertex of such a quad is now lit by
+     * the light field at its own position (trilinear between the eight cell centres round it, sky light and colour alike,
+     * cells that are full opaque blocks left out so a plant on dirt is not darkened): a vertex both halves share gets the same
+     * value from either. The AO shade is untouched. Off with -Dcolorfullighting.plantLightField=false.
+     */
+    @Inject(method = "calculate", at = @At("RETURN"), require = 0)
+    private void colorfullighting$continuousPlantLight(ModelQuadView quad, BlockPos pos, QuadLightData out, Direction cullFace, Direction lightFace, boolean shade, CallbackInfo ci) {
+        if (!PLANT_FIELD || !ColoredLightEngine.isEnabled() || cullFace != null) return;
+        int flags = quad.getFlags();
+        if ((flags & (ModelQuadFlags.IS_ALIGNED | ModelQuadFlags.IS_PARALLEL)) != 0) return;
+        ColoredLightEngine engine = ((LevelAttachments) this.lightCache.getWorld()).colorfullighting$getEngine();
+        ColoredLightEngine.SectionCursor cursor = engine.acquireCursor();
+        int facing = net.camacraft.colorfullighting.compat.dynamiclights.DynamicLightsCompat.facingBits(lightFace);
+        for (int i = 0; i < 4; i++) {
+            float fx = pos.getX() + quad.getX(i) - 0.5f;
+            float fy = pos.getY() + quad.getY(i) - 0.5f;
+            float fz = pos.getZ() + quad.getZ(i) - 0.5f;
+            int x0 = (int) Math.floor(fx), y0 = (int) Math.floor(fy), z0 = (int) Math.floor(fz);
+            float tx = fx - x0, ty = fy - y0, tz = fz - z0;
+            float sw = 0, sr = 0, sg = 0, sb = 0, ss = 0;
+            for (int c = 0; c < 8; c++) {
+                int dx = c & 1, dy = (c >> 1) & 1, dz = (c >> 2) & 1;
+                float w = (dx == 0 ? 1 - tx : tx) * (dy == 0 ? 1 - ty : ty) * (dz == 0 ? 1 - tz : tz);
+                if (w <= 0f) continue;
+                int word = this.lightCache.get(x0 + dx, y0 + dy, z0 + dz);
+                if (LightDataAccess.unpackFO(word)) continue;
+                int col = SodiumPackedLightData.packDataFromRGB4(LightDataAccess.unpackSL(word), engine.sampleLightColorPacked(cursor, x0 + dx, y0 + dy, z0 + dz));
+                sw += w;
+                sr += w * SodiumPackedLightData.unpackRed(col);
+                sg += w * SodiumPackedLightData.unpackGreen(col);
+                sb += w * SodiumPackedLightData.unpackBlue(col);
+                ss += w * SodiumPackedLightData.unpackSkyLight(col);
+            }
+            if (sw <= 0f) continue;
+            float inv = 1f / sw;
+            out.lm[i] = SodiumPackedLightData.withFacing(SodiumPackedLightData.packData(Math.round(ss * inv), Math.round(sr * inv), Math.round(sg * inv), Math.round(sb * inv)), facing);
+        }
+    }
+
+    @Unique
+    private static final boolean PLANT_FIELD = !"false".equals(System.getProperty("colorfullighting.plantLightField"));
 }

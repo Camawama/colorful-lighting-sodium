@@ -6,6 +6,13 @@ Planned
 - keep Valkyrien Skies compatibility on every version where VS exists
 - add Sable / Create Aeronautics compatibility alongside Valkyrien Skies where possible
 
+2026-12-08 (2.14.11)
+- Tall grass, large ferns, sunflowers, lilacs and other double plants showed a seam of light between their two halves. Crossed-plane
+  quads (neither aligned to a block face nor parallel to one) took their light from each block's own face data; each vertex is
+  now lit from the light field at its own position (trilinear between the eight cells round it, colour and sky alike, full opaque
+  cells left out), so the vertices the two halves share get the same value. Single plants and crops use the same path. Off with
+  -Dcolorfullighting.plantLightField=false.
+
 2026-12-07 (2.14.10)
 - Bloom: a screen's whole picture glows, faintly. WaterFrames' frames, TVs and projectors draw a picture over more than their own
   block (a big TV over six blocks) and give light from that one block, which the bloom took for a lamp: one block of the picture
