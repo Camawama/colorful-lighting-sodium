@@ -137,7 +137,8 @@ public final class ShipEmitters {
                         for (int z = z0; z < z1; z++) {
                             for (int x = x0; x < x1; x++) {
                                 short value = EmitterVolume.valueOf(section.getBlockState(x & 15, y & 15, z & 15));
-                                if (value == 0) continue;
+                                // a screen on a ship (2.14.10) is no light source: its picture's box is not followed onto ships
+                                if (value == 0 || value == EmitterVolume.SCREEN) continue;
                                 // glass too (2.12.0): a lamp behind a ship's glass is looked up through it
                                 if (cells == null) cells = new short[SIZE * SIZE * SIZE];
                                 cells[((z - oz) * SIZE + (y - oy)) * SIZE + (x - ox)] = value;

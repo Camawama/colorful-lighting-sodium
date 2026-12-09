@@ -60,12 +60,12 @@ public final class EmitterVolume {
     /** One section's cells as the texture takes them (x fastest, then y, then z), or null for a section without a light. */
     private record Update(int slot, short @org.jetbrains.annotations.Nullable [] cells) {}
 
-    /** A finished look at the window: its corner and what changed in the texture. */
-    private record Built(int epoch, int x, int y, int z, List<Update> updates, int emitters) {}
+    /** A finished look at the window: its corner, what changed in the texture and the screens in it (2.14.10). */
+    private record Built(int epoch, int x, int y, int z, List<Update> updates, int emitters, long[] screens) {}
 
     // the client thread
     private static ClientLevel builtFor;
-    private static Object builtConfig;
+    private static Object builtConfig, builtScreens;
     private static int sectionX = NONE, sectionY, sectionZ;
     private static long lastBuildTick = NEVER;
     private static CompletableFuture<Void> building;
@@ -85,6 +85,11 @@ public final class EmitterVolume {
      * through glass alone: with any graphics mode but Fabulous the glass owns the pixel, and a lamp cased in glass had no glow.
      */
     static final short GLASS = (short) 0xFFF0;
+    /**
+     * A screen that gives light (2.14.10, {@link ScreenGlows}): no light source in the texture (its cell stays empty), noted
+     * by its place instead; the bloom takes the picture its block entity draws for the light source.
+     */
+    static final short SCREEN = (short) 0x0010;
 
     /** Whether a cell's value is a light source (its level is not 0). */
     static boolean isEmitter(short value) {
@@ -126,7 +131,9 @@ public final class EmitterVolume {
         }
         wanted = true;
         Object config = Config.uvBlocks();
-        if (builtFor != level || builtConfig != config) {
+        Object screens = ScreenGlows.configKey();
+        if (builtFor != level || builtConfig != config || builtScreens != screens) {
+            builtScreens = screens;
             builtFor = level;
             builtConfig = config;
             epoch++;
@@ -171,7 +178,9 @@ public final class EmitterVolume {
         short value = 0;
         try {
             int level = Math.max(0, Math.min(15, Config.getEmissionBrightness(new BlockStateWrapper(state))));
-            if (level > 0) {
+            if (level > 0 && ScreenGlows.isScreen(state.getBlock())) {
+                value = SCREEN;
+            } else if (level > 0) {
                 ColorRGB4 color = Config.getLightColor(state);
                 if (color == null) color = Config.defaultColor;
                 boolean lamp = level >= 14 && state.isSolidRender(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
@@ -195,7 +204,8 @@ public final class EmitterVolume {
      * its place; every other cell is its state's cached value.
      */
     private static short @org.jetbrains.annotations.Nullable [] cellsOf(@org.jetbrains.annotations.Nullable LevelChunkSection section,
-                                                                     ClientLevel level, int x0, int y0, int z0) {
+                                                                     ClientLevel level, int x0, int y0, int z0,
+                                                                     it.unimi.dsi.fastutil.longs.LongArrayList screens) {
         if (section == null || section.hasOnlyAir() || !section.maybeHas(state -> valueOf(state) != 0)) return null;
         short[] cells = new short[4096];
         boolean any = false;
@@ -206,6 +216,11 @@ public final class EmitterVolume {
                     BlockState state = section.getBlockState(lx, ly, lz);
                     short value = valueOf(state);
                     if (value == 0) continue;
+                    if (value == SCREEN) {
+                        // its cell stays empty: the picture it draws is the light source
+                        if (screens.size() < ScreenGlows.MAX_NOTED) screens.add(BlockPos.asLong(x0 + lx, y0 + ly, z0 + lz));
+                        continue;
+                    }
                     if (isEmitter(value) && ApiProviderRegistry.hasOverride(state.getBlock())) {
                         if (at == null) at = new BlockPos.MutableBlockPos();
                         ColorRGB4 c = ApiProviderRegistry.getOverrideColor(level, at.set(x0 + lx, y0 + ly, z0 + lz), state);
@@ -229,6 +244,7 @@ public final class EmitterVolume {
         }
         int minSection = level.getMinSection();
         List<Update> updates = new ArrayList<>();
+        it.unimi.dsi.fastutil.longs.LongArrayList screens = new it.unimi.dsi.fastutil.longs.LongArrayList();
         int emitters = 0;
         for (int ix = 0; ix < NX; ix++) {
             for (int iz = 0; iz < NZ; iz++) {
@@ -241,7 +257,7 @@ public final class EmitterVolume {
                     int si = cy - minSection;
                     if (column != null && si >= 0 && si < column.length) {
                         try {
-                            cells = cellsOf(column[si], level, cx << 4, cy << 4, cz << 4);
+                            cells = cellsOf(column[si], level, cx << 4, cy << 4, cz << 4, screens);
                         } catch (RuntimeException e) {
                             // the section changed under the read: it is as the texture has it until the next look
                             continue;
@@ -258,7 +274,7 @@ public final class EmitterVolume {
         }
         builds++;
         lastBuildMs = (System.nanoTime() - started) / 1.0e6;
-        finished.add(new Built(forEpoch, cx0 << 4, cy0 << 4, cz0 << 4, updates, emitters));
+        finished.add(new Built(forEpoch, cx0 << 4, cy0 << 4, cz0 << 4, updates, emitters, screens.toLongArray()));
     }
 
     /**
@@ -273,6 +289,7 @@ public final class EmitterVolume {
         boolean bound = false;
         if (textureEpoch != now) {
             shown = false;
+            ScreenGlows.clear();
             if (!finished.isEmpty() || textureId <= 0) {
                 clear();
                 bound = true;
@@ -302,6 +319,7 @@ public final class EmitterVolume {
             shownY = b.y;
             shownZ = b.z;
             shownEmitters = b.emitters;
+            ScreenGlows.noted(b.screens);
             shown = true;
         }
         if (shown && !bound) GL11C.glBindTexture(GL12C.GL_TEXTURE_3D, textureId);

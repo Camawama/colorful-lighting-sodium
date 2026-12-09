@@ -6,6 +6,22 @@ Planned
 - keep Valkyrien Skies compatibility on every version where VS exists
 - add Sable / Create Aeronautics compatibility alongside Valkyrien Skies where possible
 
+2026-12-07 (2.14.10)
+- Bloom: a screen's whole picture glows, faintly. WaterFrames' frames, TVs and projectors draw a picture over more than their own
+  block (a big TV over six blocks) and give light from that one block, which the bloom took for a lamp: one block of the picture
+  glowed as hard as a glowstone, cut off at the block's edges. A screen's own block is no light source to the bloom any more; the
+  picture is, over the box its block entity draws in (Forge's render bounding box), each pixel by its own colour and brightness,
+  at `bloomScreenStrength` (0.15 by default) times the block's light level over 15: a dimmed screen glows less, one that gives
+  no light not at all. Which blocks are screens: `bloomScreenBlocks` (block ids or mod ids, `waterframes` by default). Up to
+  eight screens nearest the camera; their boxes are read once a game tick, nothing is done while no screen in view gives light.
+  Not on ships (a screen on a ship doesn't glow).
+- Bloom fades in daylight, as an eye used to the day sees a lamp (`bloomDaylightFade`, 0.75 by default; 0 for the same glow
+  day and night): by the sky light where the camera is and the sun's height (rain and thunder lower it), followed over about a
+  second. Under the open sky at noon a quarter of the glow is left; caves, rooms without daylight, the Nether and the night keep
+  all of it. Until now the glow was the same at noon as at midnight. One light lookup a frame.
+- Entity colours: a warden's light is teal (its heart), a creaking's orange (its eyes), Quark's foxhound the colour of fire, a
+  soul foxhound (`IsBlue`) the colour of soul fire.
+
 2026-12-07 (2.14.9)
 - Distant Horizons 3.4.0 support. DH 3.4 draws block models (stairs, slabs, fences, flowers, torches) and sloped water, and without a
   shader pack its LODs use a new 24-byte vertex format (`offsetData`: a sub-block offset in 256ths and flags, `uvNormal`: a model's

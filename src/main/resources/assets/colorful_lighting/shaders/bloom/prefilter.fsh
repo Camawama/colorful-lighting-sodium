@@ -31,6 +31,12 @@ uniform sampler3D u_ShipEmitters;
 uniform int u_Glows;
 uniform vec4 u_GlowPos[12];
 uniform vec4 u_GlowColor[12];
+// Screens (2.14.10): the boxes the pictures of blocks such as WaterFrames' TVs are drawn in, relative to the camera along the
+// world's axes; the strength of a screen's glow in u_ScreenMin's w (ScreenGlows). A pixel in a box that shows no other light
+// source glows faintly by its own brightness.
+uniform int u_Screens;
+uniform vec4 u_ScreenMin[8];
+uniform vec4 u_ScreenMax[8];
 uniform float u_Threshold;
 uniform float u_Gain;
 // 1 or 2: what this pass sees instead of the glow (Bloom.DEBUG)
@@ -75,7 +81,7 @@ vec3 glowAt(ivec2 px) {
         return u_Debug == 1 ? vec3(hit, cell.x, cell.z) : vec3(hit, cell.y, dist / 32.0);
     }
 
-    if (u_Volume > 0 || u_Ships > 0 || u_Glows > 0) {
+    if (u_Volume > 0 || u_Ships > 0 || u_Glows > 0 || u_Screens > 0) {
         // a little way into what the pixel shows: a full block's face lies on its cell's side
         vec3 inside = rel + dir * (0.03 + dist * 0.002);
         vec3 w = inside - u_WindowMin;
@@ -127,6 +133,19 @@ vec3 glowAt(ivec2 px) {
         for (int i = 0; i < u_Glows && e.a <= 0.0; i++) {
             vec3 off = rel - u_GlowPos[i].xyz;
             if (dot(off, off) < u_GlowPos[i].w * u_GlowPos[i].w) e = u_GlowColor[i];
+        }
+        // no block and no item: a screen's picture. All of it glows, evenly by its own colour and brightness (from half the
+        // threshold, so a picture's mid-tones count too), at the screen's own faint strength
+        if (e.a <= 0.0) {
+            vec3 margin = vec3(0.03 + dist * 0.001);
+            for (int i = 0; i < u_Screens; i++) {
+                if (all(greaterThanEqual(rel, u_ScreenMin[i].xyz - margin)) && all(lessThanEqual(rel, u_ScreenMax[i].xyz + margin))) {
+                    float from = u_Threshold * 0.5;
+                    float bright = smoothstep(from, from + 0.5, mix(dot(col, vec3(0.299, 0.587, 0.114)), mx, 0.5));
+                    glow += col * (bright * u_ScreenMin[i].w * u_Gain);
+                    break;
+                }
+            }
         }
         {
             if (e.a > 0.0) {

@@ -70,6 +70,9 @@ public class ColorfulLightingConfig {
     public static final ForgeConfigSpec.DoubleValue BLOOM_STRENGTH;
     public static final ForgeConfigSpec.DoubleValue BLOOM_THRESHOLD;
     public static final ForgeConfigSpec.BooleanValue BLOOM_SMOOTHING;
+    public static final ForgeConfigSpec.DoubleValue BLOOM_DAYLIGHT_FADE;
+    public static final ForgeConfigSpec.DoubleValue BLOOM_SCREEN_STRENGTH;
+    public static final ForgeConfigSpec.ConfigValue<java.util.List<? extends String>> BLOOM_SCREEN_BLOCKS;
 
     public static final ForgeConfigSpec SPEC;
 
@@ -209,6 +212,21 @@ public class ColorfulLightingConfig {
                 .comment("The bloom is evened out over a few frames (about a thirtieth of a second), so the glow does not waver as",
                         "the camera or a light moves. Off: every frame's glow is that frame's alone.")
                 .define("bloomSmoothing", true);
+        BLOOM_DAYLIGHT_FADE = BUILDER
+                .comment("How much the bloom fades in daylight, as an eye used to the day sees a lamp: by the sky light where the",
+                        "camera is and the sun's height, followed over about a second. 0: the same glow day and night; 1: none at",
+                        "noon under the open sky. Caves, rooms without daylight and the night keep the full glow.")
+                .defineInRange("bloomDaylightFade", 0.75, 0.0, 1.0);
+        BLOOM_SCREEN_STRENGTH = BUILDER
+                .comment("How strongly a screen's picture glows (WaterFrames' frames, TVs and projectors, and the blocks in",
+                        "bloomScreenBlocks): the whole picture glows faintly by its own brightness, while the block gives light.",
+                        "0: screens don't glow.")
+                .defineInRange("bloomScreenStrength", 0.15, 0.0, 1.0);
+        BLOOM_SCREEN_BLOCKS = BUILDER
+                .comment("Blocks that draw a picture over more than their own block (block ids, or a mod's id for all its blocks):",
+                        "the bloom takes the picture they draw for the light source instead of their own block.")
+                .defineListAllowEmpty(java.util.List.of("bloomScreenBlocks"), () -> java.util.List.of("waterframes"),
+                        o -> o instanceof String);
         SPEC = BUILDER.build();
     }
 
@@ -250,6 +268,23 @@ public class ColorfulLightingConfig {
 
     public static boolean bloomSmoothing() {
         return !SPEC.isLoaded() || BLOOM_SMOOTHING.get();
+    }
+
+    /** How much daylight takes of the glow (2.14.10). */
+    public static float bloomDaylightFade() {
+        return SPEC.isLoaded() ? BLOOM_DAYLIGHT_FADE.get().floatValue() : 0.75f;
+    }
+
+    /** How strongly a screen's picture glows (2.14.10). */
+    public static float bloomScreenStrength() {
+        return SPEC.isLoaded() ? BLOOM_SCREEN_STRENGTH.get().floatValue() : 0.15f;
+    }
+
+    private static final java.util.List<String> DEFAULT_SCREEN_BLOCKS = java.util.List.of("waterframes");
+
+    /** The blocks the bloom treats as screens (2.14.10); the same list object until the config changes. */
+    public static java.util.List<? extends String> bloomScreenBlocks() {
+        return SPEC.isLoaded() ? BLOOM_SCREEN_BLOCKS.get() : DEFAULT_SCREEN_BLOCKS;
     }
 
     public static float bloomThreshold() {

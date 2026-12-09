@@ -16,6 +16,14 @@
   "minecraft:eye_of_ender": "purple",
   "minecraft:wither_skull": "#b4d2e6",
   "minecraft:shulker_bullet": "#c89cea",
+  "minecraft:warden": "#2ec6c0",
+  "minecraft:creaking": "#ff8c32",
+  "quark:foxhound": {
+    "default": "#ff7a2a",
+    "variants": [
+      { "nbt": "{IsBlue:1b}", "color": "#4fd6e6" }
+    ]
+  },
   "spelunkery:glowstick": {
     "default": "lime",
     "variants": [

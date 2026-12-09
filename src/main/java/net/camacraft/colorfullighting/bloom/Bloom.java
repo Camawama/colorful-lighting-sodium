@@ -43,6 +43,14 @@ import java.nio.charset.StandardCharsets;
  * <p>The glow is blurred down and up a pyramid of half-size targets (five taps down, eight up) and laid over the picture as a
  * screen.
  *
+ * <p>Screens (2.14.10, {@link ScreenGlows}): a block that draws a picture over more than its own block (WaterFrames' frames,
+ * TVs and projectors) is no light source by its cell; the picture is, faintly, over the box its block entity draws in.
+ *
+ * <p>Daylight (2.14.10, {@code bloomDaylightFade}): the glow fades with the light round the camera, as an eye used to the day
+ * sees a lamp: by the sky light where the camera is times the sun's height ({@code getSkyDarken}: rain and thunder lower it),
+ * followed over about a second. Under the open sky at noon a quarter of the glow is left by default; caves, rooms without
+ * daylight, the Nether and the night keep all of it. One light lookup a frame.
+ *
  * <p>The pass changes GL state with plain GL calls and puts back exactly what it found, so the game's own record of that
  * state stays as right as it was. It stands down under an Oculus shader pack (packs have their own bloom) and when its
  * shaders do not compile (said once in the log).
@@ -61,6 +69,15 @@ public final class Bloom {
     private static int pHistory, pPrevViewProj, pCamDelta, pKeep;
     private static int pShips, pShipFromRel, pShipEmitters;
     private static int pGlows, pGlowPos, pGlowColor;
+    private static int pScreens, pScreenMin, pScreenMax;
+    private static final float[] screenMin = new float[ScreenGlows.MAX * 4], screenMax = new float[ScreenGlows.MAX * 4];
+    private static final FloatBuffer SCREEN_MIN = BufferUtils.createFloatBuffer(ScreenGlows.MAX * 4), SCREEN_MAX = BufferUtils.createFloatBuffer(ScreenGlows.MAX * 4);
+    /** The eye's adaptation to daylight (2.14.10): 0 in the dark, 1 under the open sky at noon; below 0 before the first frame. */
+    private static float daylight = -1f;
+    private static long daylightNanos;
+    private static float lastDaylightFactor = 1f;
+    /** How long the eye takes to follow the light round it, in seconds ({@code -Dcolorfullighting.bloomAdaptSeconds}). */
+    private static final float ADAPT_SECONDS = Float.parseFloat(System.getProperty("colorfullighting.bloomAdaptSeconds", "1.0"));
     private static final float[] glowPos = new float[ItemGlows.MAX * 4], glowCol = new float[ItemGlows.MAX * 4];
     private static final FloatBuffer GLOW_POS = BufferUtils.createFloatBuffer(ItemGlows.MAX * 4), GLOW_COL = BufferUtils.createFloatBuffer(ItemGlows.MAX * 4);
     /** While the pass draws over the hand (2.12.0): the picture's depth holds the hand alone, in the hand's own space. */
@@ -140,7 +157,8 @@ public final class Bloom {
 
     /** For tests and '/cl bloom': how many frames the pass drew and what it took on the CPU side. */
     public static String stats() {
-        return String.format(java.util.Locale.ROOT, "%d frames drawn, %.3f ms a frame submitting (%.3f the last)%s%s", frames, averageMs, lastMs,
+        return String.format(java.util.Locale.ROOT, "%d frames drawn, %.3f ms a frame submitting (%.3f the last), daylight leaves %.2f, %d screens%s%s",
+                frames, averageMs, lastMs, lastDaylightFactor, ScreenGlows.count(),
                 GPU_TIME ? String.format(java.util.Locale.ROOT, ", gpu %.3f ms a pass, the hand's %.3f", gpuMs, gpuHandMs) : "",
                 failed ? ", its shaders failed (see the log)" : shaderPack ? ", standing down for the shader pack" : "");
     }
@@ -247,6 +265,8 @@ public final class Bloom {
             int ships = hand || Minecraft.getInstance().level == null ? 0 : ShipEmitters.bind(Minecraft.getInstance().level, cam, shipMatrices);
             // the items that give light, as they were drawn
             int glows = hand ? ItemGlows.hand(glowPos, glowCol) : ItemGlows.level(view, glowPos, glowCol);
+            // the pictures screens draw (2.14.10)
+            int screens = hand ? 0 : ScreenGlows.collect(Minecraft.getInstance().level, cam, screenMin, screenMax);
             boolean blacklight = ColorfulLightingConfig.blacklight();
             boolean field = !hand && blacklight && BlacklightField.bind();
             int uvLights = blacklight && !hand ? ShaderDynamicLights.blacklights(uvPos, uvDir, MAX_UV_LIGHTS) : 0;
@@ -274,6 +294,15 @@ public final class Bloom {
                 GLOW_COL.clear();
                 GLOW_COL.put(glowCol, 0, glows * 4).flip();
                 GL20C.glUniform4fv(pGlowColor, GLOW_COL);
+            }
+            GL20C.glUniform1i(pScreens, screens);
+            if (screens > 0) {
+                SCREEN_MIN.clear();
+                SCREEN_MIN.put(screenMin, 0, screens * 4).flip();
+                GL20C.glUniform4fv(pScreenMin, SCREEN_MIN);
+                SCREEN_MAX.clear();
+                SCREEN_MAX.put(screenMax, 0, screens * 4).flip();
+                GL20C.glUniform4fv(pScreenMax, SCREEN_MAX);
             }
             GL20C.glUniform1i(pShips, ships);
             if (ships > 0) {
@@ -380,7 +409,7 @@ public final class Bloom {
             GL20C.glUniform1f(uSoft, 1f);
             GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, tex[0]);
             GL20C.glUniform2f(uTexel, 1f / widths[0], 1f / heights[0]);
-            GL20C.glUniform1f(uScale, ColorfulLightingConfig.bloomStrength() * STRENGTH_UNIT);
+            GL20C.glUniform1f(uScale, ColorfulLightingConfig.bloomStrength() * STRENGTH_UNIT * daylightFactor(camera, started, hand));
             if (DEBUG > 0) {
                 GL11C.glDisable(GL11C.GL_BLEND);
                 GL20C.glUniform1f(uSoft, 0f);
@@ -428,6 +457,38 @@ public final class Bloom {
             lastMs = (System.nanoTime() - started) / 1.0e6;
             averageMs = averageMs == 0 ? lastMs : averageMs * 0.98 + lastMs * 0.02;
         }
+    }
+
+    /**
+     * What daylight leaves of the glow this frame (2.14.10): 1 less {@code bloomDaylightFade} times the eye's adaptation, which
+     * follows the sky light at the camera times the sun's height over {@link #ADAPT_SECONDS}. The hand's pass takes the
+     * level's.
+     */
+    private static float daylightFactor(Camera camera, long now, boolean hand) {
+        if (hand) return lastDaylightFactor;
+        float fade = ColorfulLightingConfig.bloomDaylightFade();
+        net.minecraft.client.multiplayer.ClientLevel level = Minecraft.getInstance().level;
+        if (fade <= 0f || level == null) {
+            daylight = -1f;
+            return lastDaylightFactor = 1f;
+        }
+        float target = 0f;
+        if (level.dimensionType().hasSkyLight()) {
+            Vec3 at = camera.getPosition();
+            float sky = level.getBrightness(net.minecraft.world.level.LightLayer.SKY, net.minecraft.core.BlockPos.containing(at.x, at.y, at.z)) / 15f;
+            float sun = (level.getSkyDarken(Minecraft.getInstance().getFrameTime()) - 0.2f) / 0.8f;
+            target = Math.max(0f, Math.min(1f, sky)) * Math.max(0f, Math.min(1f, sun));
+        }
+        float seconds = (now - daylightNanos) / 1.0e9f;
+        if (daylight < 0f || seconds <= 0f || seconds > 5f || ADAPT_SECONDS <= 0f) daylight = target;
+        else daylight += (target - daylight) * (1f - (float) Math.exp(-seconds / ADAPT_SECONDS));
+        daylightNanos = now;
+        return lastDaylightFactor = 1f - fade * daylight;
+    }
+
+    /** For tests: what daylight left of the glow in the last frame. */
+    public static float daylightFactor() {
+        return lastDaylightFactor;
     }
 
     /** What a strength of 1 is: the share of the pyramid's sum that goes onto the picture. */
@@ -567,6 +628,9 @@ public final class Bloom {
             pShips = GL20C.glGetUniformLocation(prefilter, "u_Ships");
             pShipFromRel = GL20C.glGetUniformLocation(prefilter, "u_ShipFromRel");
             pShipEmitters = GL20C.glGetUniformLocation(prefilter, "u_ShipEmitters");
+            pScreens = GL20C.glGetUniformLocation(prefilter, "u_Screens");
+            pScreenMin = GL20C.glGetUniformLocation(prefilter, "u_ScreenMin");
+            pScreenMax = GL20C.glGetUniformLocation(prefilter, "u_ScreenMax");
             dTex = GL20C.glGetUniformLocation(down, "u_Tex");
             dTexel = GL20C.glGetUniformLocation(down, "u_Texel");
             uTex = GL20C.glGetUniformLocation(up, "u_Tex");
