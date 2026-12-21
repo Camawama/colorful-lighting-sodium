@@ -5,6 +5,7 @@ import net.camacraft.colorfullighting.common.Config;
 import net.camacraft.colorfullighting.common.accessors.mixin.LevelAttachments;
 import net.camacraft.colorfullighting.common.util.ColorRGB8;
 import net.camacraft.colorfullighting.compat.sodium.SodiumPackedLightData;
+import net.camacraft.colorfullighting.compat.sodium.VertexLightField;
 import me.jellysquid.mods.sodium.client.model.light.data.LightDataAccess;
 import me.jellysquid.mods.sodium.client.model.light.data.QuadLightData;
 import me.jellysquid.mods.sodium.client.model.light.flat.FlatLightPipeline;
@@ -17,6 +18,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 
 import java.util.Arrays;
 
@@ -34,7 +36,7 @@ public abstract class SodiumFlatLightPipelineMixin {
      */
     @Overwrite
     private int getOffsetLightmap(BlockPos pos, Direction face) {
-        if (!ColoredLightEngine.isEnabled()) {
+        if (!ColoredLightEngine.activeFor(this.lightCache.getWorld())) {
             // Replicate vanilla/Sodium logic
             int word = this.lightCache.get(pos);
             if (LightDataAccess.unpackEM(word)) {
@@ -80,7 +82,7 @@ public abstract class SodiumFlatLightPipelineMixin {
      */
     @Overwrite
     public void calculate(ModelQuadView quad, BlockPos pos, QuadLightData out, Direction cullFace, Direction lightFace, boolean shade) {
-        if (!ColoredLightEngine.isEnabled()) {
+        if (!ColoredLightEngine.activeFor(this.lightCache.getWorld())) {
             // Replicate vanilla/Sodium logic
             int lightmap = 0;
             if (cullFace != null) {
@@ -136,11 +138,46 @@ public abstract class SodiumFlatLightPipelineMixin {
             }
         }
 
-        Arrays.fill(out.lm, SodiumPackedLightData.withFacing(lightmap, net.camacraft.colorfullighting.compat.dynamiclights.DynamicLightsCompat.facingBits(lightFace)));
+        int facing = net.camacraft.colorfullighting.compat.dynamiclights.DynamicLightsCompat.facingBits(lightFace);
+        Arrays.fill(out.lm, SodiumPackedLightData.withFacing(lightmap, facing));
+        if (VertexLightField.FLAT) {
+            colorfullighting$fieldLight(quad, pos, out, lightFace, facing);
+        }
         if((quad.getFlags() & ModelQuadFlags.IS_VANILLA_SHADED) != 0 || !this.useQuadNormalsForShading) {
             Arrays.fill(out.br, this.lightCache.getWorld().getShade(lightFace, shade));
         } else {
             this.applySidedBrightnessFromNormals(quad, out, shade);
         }
+    }
+
+    @Unique
+    private final VertexLightField colorfullighting$field = new VertexLightField();
+
+    /**
+     * 2.14.12: models drawn without ambient occlusion (vanilla's doors, ladders, vines, rails, panes, iron bars, torches, crossed
+     * plants, lily pads, glow lichen, redstone, levers; many mods' thin blocks) were lit flat, one light per quad from one cell,
+     * so where the coloured light changes from block to block every block edge showed a step: the seam between a door's two
+     * halves, between two ladders, along a row of panes. Each vertex is now lit from the light field at its own place (read half
+     * a block in front of a face, at the point for a crossed plane; {@link VertexLightField}), so quads that meet take the same
+     * light where they meet. No shading is added (these models have none). Light sources keep their own light. Off with
+     * {@code -Dcolorfullighting.flatLightField=false}.
+     */
+    @Unique
+    private void colorfullighting$fieldLight(ModelQuadView quad, BlockPos pos, QuadLightData out, Direction lightFace, int facing) {
+        int word = this.lightCache.get(pos);
+        if (LightDataAccess.unpackEM(word) || LightDataAccess.unpackLU(word) != 0) return;
+        int flags = quad.getFlags();
+        Direction along = (flags & (ModelQuadFlags.IS_ALIGNED | ModelQuadFlags.IS_PARALLEL)) != 0 ? lightFace : null;
+        ColoredLightEngine engine = ((LevelAttachments) this.lightCache.getWorld()).colorfullighting$getEngine();
+        ColoredLightEngine.SectionCursor cursor = engine.acquireCursor();
+        for (int i = 0; i < 4; i++) {
+            int v = this.colorfullighting$field.sample(this.lightCache, engine, cursor, pos, quad.getX(i), quad.getY(i), quad.getZ(i), along);
+            if (v != VertexLightField.NONE) out.lm[i] = SodiumPackedLightData.withFacing(v, facing);
+        }
+    }
+
+    /** The pipeline is reset for each section built (Embeddium's {@code BlockRenderCache.init}): the cells read are forgotten. */
+    public void reset() {
+        this.colorfullighting$field.reset();
     }
 }

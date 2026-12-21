@@ -225,6 +225,9 @@ public final class ShaderDynamicLights {
             if (SLAB_SCRATCH[3] < 0f && transmission && fl.pose() != null) {
                 DynamicLightField.requestNow(level, fl.key(), fl.x(), fl.y(), fl.z(), l[3], (int) l[13], l[7], l[11] < 1f, l[8], l[9], l[10], l[11], fl.pose());
             }
+            // a light in the block volume with no slab to be had (2.14.12, every class's slots taken): not drawn, rather than
+            // drawn with nothing in its way through floors and walls
+            if (SLAB_SCRATCH[3] < 0f && transmission && DynamicLightField.unslotted(fl.key())) pos[o + 3] = l[13] >= 0.5f ? 32f : 0f;
             slab[o] = SLAB_SCRATCH[0];
             slab[o + 1] = SLAB_SCRATCH[1];
             slab[o + 2] = SLAB_SCRATCH[2];

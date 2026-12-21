@@ -61,6 +61,8 @@ public class ClientEventListener {
 	    
 	    LevelAttachments attachments = (LevelAttachments) event.level;
 		ColoredLightEngine engine = attachments.colorfullighting$getEngine();
+		// a client-side level without an engine (another mod's virtual level) has nothing more to do here (2.14.15)
+		if (engine == null) return;
 		engine.updateViewArea(viewArea);
 
 	    // If this level was remote until now (Immersive Portals), hand its coverage over from the
@@ -72,7 +74,8 @@ public class ClientEventListener {
 		if (compat != null) compat.clientTick(event.level);
 	    
 	    // Re-reads tracked block entities' NBT and relights the ones whose resolved light changed.
-	    attachments.colorfullighting$getNbtCache().clientTick();
+	    BlockEntityNbtCache nbtCache = attachments.colorfullighting$getNbtCache();
+	    if (nbtCache != null) nbtCache.clientTick();
     }
 	
     @SubscribeEvent
@@ -137,7 +140,8 @@ public class ClientEventListener {
     public void onChunkLoad(ChunkEvent.Load event) {
         if (!event.getLevel().isClientSide()) return;
         if (event.getChunk() instanceof LevelChunk chunk) {
-	        ((LevelAttachments) event.getLevel()).colorfullighting$getNbtCache().onChunkLoaded(chunk);
+	        BlockEntityNbtCache nbtCache = ((LevelAttachments) event.getLevel()).colorfullighting$getNbtCache();
+	        if (nbtCache != null) nbtCache.onChunkLoaded(chunk);
             if (chunk.getLevel() instanceof ClientLevel clientLevel) {
                 ColoredLightEngine loadedInto = ((LevelAttachments) clientLevel).colorfullighting$getEngine();
                 if (loadedInto != null) loadedInto.onChunkLoaded(chunk.getPos().x, chunk.getPos().z);
@@ -165,7 +169,8 @@ public class ClientEventListener {
         if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
             LevelRenderer levelRenderer = Minecraft.getInstance().levelRenderer;
             if (levelRenderer != null) {
-                ((LevelAttachments) ((LevelRendererAccessor) levelRenderer).colorfullighting$getClientLevel()).colorfullighting$getEngine().updateFrustum(levelRenderer.getFrustum());
+                ColoredLightEngine engine = ColoredLightEngine.of(((LevelRendererAccessor) levelRenderer).colorfullighting$getClientLevel());
+                if (engine != null) engine.updateFrustum(levelRenderer.getFrustum());
             }
             // the bloom (2.11.0, off by default): over the finished world, under the hand
             net.camacraft.colorfullighting.bloom.Bloom.render(event.getProjectionMatrix(), event.getCamera());
@@ -184,12 +189,15 @@ public class ClientEventListener {
         net.camacraft.colorfullighting.compat.dynamiclights.DarknessField.onLevelUnload();
         net.camacraft.colorfullighting.bloom.EmitterVolume.onLevelUnload();
         net.camacraft.colorfullighting.bloom.ShipEmitters.onLevelUnload();
-	    ((LevelAttachments) event.getLevel()).colorfullighting$getNbtCache().clear();
+	    BlockEntityNbtCache nbtCache = ((LevelAttachments) event.getLevel()).colorfullighting$getNbtCache();
+	    if (nbtCache != null) nbtCache.clear();
         BeaconEffectSync.clear();
 		// I think this is redundant
-        ((LevelAttachments) event.getLevel()).colorfullighting$getEngine().reset();
+        ColoredLightEngine engine = ((LevelAttachments) event.getLevel()).colorfullighting$getEngine();
+        if (engine == null) return;
+        engine.reset();
 		// TODO: attach this to a Cleaner as well for redundancy/safety reasons
-	    ((LevelAttachments) event.getLevel()).colorfullighting$getEngine().unload();
+	    engine.unload();
     }
 
     @SubscribeEvent
@@ -201,8 +209,8 @@ public class ClientEventListener {
                                 .then(Commands.literal("chunk")
                                         .executes(context -> {
                                             var player = Minecraft.getInstance().player;
-                                            if (player != null) {
-                                                ((LevelAttachments) player.level()).colorfullighting$getEngine().rebuildChunk(player.chunkPosition());
+                                            if (player != null && ColoredLightEngine.of(player.level()) != null) {
+                                                ColoredLightEngine.of(player.level()).rebuildChunk(player.chunkPosition());
                                                 context.getSource().sendSuccess(() -> Component.literal("Reloading colored light in 3x3 chunk radius..."), false);
                                             }
                                             return 1;
@@ -319,8 +327,8 @@ public class ClientEventListener {
                                 .then(Commands.literal("queue")
                                         .executes(context -> {
                                             var player = Minecraft.getInstance().player;
-                                            if (player != null) {
-                                                String report = ((LevelAttachments) player.level()).colorfullighting$getEngine()
+                                            if (player != null && ColoredLightEngine.of(player.level()) != null) {
+                                                String report = ColoredLightEngine.of(player.level())
                                                         .describeQueues(player.chunkPosition());
                                                 ColorfulLighting.LOGGER.info("[CL queue] {}", report);
                                                 context.getSource().sendSuccess(() -> Component.literal(report), false);

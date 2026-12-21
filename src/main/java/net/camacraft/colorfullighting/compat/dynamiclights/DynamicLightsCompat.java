@@ -337,10 +337,23 @@ public final class DynamicLightsCompat {
     private static final Map<Long, DynamicLightField.Pose> tickPoses = new HashMap<>();
     /** The same at the frame's moment, for the shaders. Render thread. */
     private static final Map<Long, DynamicLightField.Pose> framePoses = new HashMap<>();
+    /**
+     * The colours given at their full eight bits ({@code DynamicLightSink.FINE_COLOR}, 2.14.13) at the frame's moment, by light key,
+     * for the shaders and the entities' exact light; the rest keep the four bits of their {@link ColorRGB4}. Render thread.
+     */
+    private static final Map<Long, Integer> frameFine = new HashMap<>();
+    /** Switch: {@code -Dcolorfullighting.fineColors=false} draws every colour at four bits a channel, as before 2.14.13. */
+    private static final boolean FINE_COLORS = !"false".equalsIgnoreCase(System.getProperty("colorfullighting.fineColors", "true"));
 
     /** {@link #collectExternal(ClientLevel, float, java.util.function.Consumer)}, the lights' places on structures into {@code poses}. */
     static void collectExternal(ClientLevel level, float partialTick, java.util.function.Consumer<DynamicSource> out,
                                 @Nullable Map<Long, DynamicLightField.Pose> poses) {
+        collectExternal(level, partialTick, out, poses, null);
+    }
+
+    /** {@link #collectExternal(ClientLevel, float, java.util.function.Consumer, Map)}, the fine colours (2.14.13) into {@code fine}. */
+    static void collectExternal(ClientLevel level, float partialTick, java.util.function.Consumer<DynamicSource> out,
+                                @Nullable Map<Long, DynamicLightField.Pose> poses, @Nullable Map<Long, Integer> fine) {
         if (EXTERNAL.isEmpty()) return;
         net.camacraft.colorfullighting.api.dynamic.DynamicLightSink sink = new net.camacraft.colorfullighting.api.dynamic.DynamicLightSink() {
             @Override
@@ -365,6 +378,7 @@ public final class DynamicLightsCompat {
                 // where it is drawn and whether an absorbing one leaves the sky (2.13.0), in the place of the direction it has none of
                 int where = rgb < 0 ? 0 : (rgb & SHIPS_ONLY) != 0 ? 1 : (rgb & NOT_ON_SHIPS) != 0 ? 2 : 0;
                 int keepsSky = rgb >= 0 && (rgb & KEEPS_SKY) != 0 ? 1 : 0;
+                fine(fine, ownerKey, rgb);
                 out.accept(new DynamicSource(x, y, z, Math.min(15, Math.max(1, Math.round(lvl))), colorOf(rgb), Math.min(ShaderDynamicLights.MAX_LEVEL, lvl), falloff == 1 ? 1 : 0,
                         Math.max(1f, range > 0 ? range : lvl * stretch), stretch == 1f ? 0 : stretch, where, keepsSky, 1f, 1f, true, ownerKey, false));
             }
@@ -377,6 +391,7 @@ public final class DynamicLightsCompat {
                 if (len < 1.0e-6) return;
                 float outer = (float) Math.cos(Math.toRadians(Math.max(1f, outerDegrees) * 0.5));
                 float inner = (float) Math.cos(Math.toRadians(Math.max(0.5f, Math.min(innerDegrees, outerDegrees)) * 0.5));
+                fine(fine, ownerKey, rgb);
                 out.accept(new DynamicSource(x, y, z, Math.min(15, Math.max(1, Math.round(lvl))), colorOf(rgb), Math.min(15f, lvl), 1,
                         Math.max(1f, range > 0 ? range : 32f), dirX / len, dirY / len, dirZ / len, outer, Math.max(outer, inner), true, ownerKey, false));
             }
@@ -390,10 +405,17 @@ public final class DynamicLightsCompat {
         }
     }
 
+    /** Keeps a light's colour at eight bits for the frame when its provider asks ({@code DynamicLightSink.FINE_COLOR}, 2.14.13). */
+    private static void fine(@Nullable Map<Long, Integer> fine, long key, int rgb) {
+        if (fine == null || !FINE_COLORS || rgb < 0 || (rgb & net.camacraft.colorfullighting.api.dynamic.DynamicLightSink.FINE_COLOR) == 0) return;
+        if ((rgb & (net.camacraft.colorfullighting.api.dynamic.DynamicLightSink.BLACKLIGHT | net.camacraft.colorfullighting.api.dynamic.DynamicLightSink.ABSORB)) != 0) return;
+        fine.put(key, rgb & 0xFFFFFF);
+    }
+
     private static ColorRGB4 colorOf(int rgb) {
         if (rgb < 0) return Config.defaultColor;
         rgb &= ~(net.camacraft.colorfullighting.api.dynamic.DynamicLightSink.SHIPS_ONLY | net.camacraft.colorfullighting.api.dynamic.DynamicLightSink.NOT_ON_SHIPS
-                | net.camacraft.colorfullighting.api.dynamic.DynamicLightSink.KEEPS_SKY);
+                | net.camacraft.colorfullighting.api.dynamic.DynamicLightSink.KEEPS_SKY | net.camacraft.colorfullighting.api.dynamic.DynamicLightSink.FINE_COLOR);
         if (rgb == net.camacraft.colorfullighting.api.dynamic.DynamicLightSink.BLACKLIGHT) return ColorRGB4.UV;
         if ((rgb & net.camacraft.colorfullighting.api.dynamic.DynamicLightSink.ABSORB) != 0) return ColorRGB4.absorbing((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
         return ColorRGB4.fromRGB8((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
@@ -415,8 +437,13 @@ public final class DynamicLightsCompat {
         List<FrameLight> out = new ArrayList<>();
         // one gathering a frame, shared with the entities' exact light (2.10.3)
         for (DynamicSource s : frameSources(level, partialTick)) {
-            out.add(new FrameLight(s.key, new float[]{(float) s.x, (float) s.y, (float) s.z, s.level, s.color.red4 / 15f,
-                    s.color.green4 / 15f, s.color.blue4 / 15f, s.range, (float) s.dx, (float) s.dy, (float) s.dz, s.outerCos, s.innerCos, s.falloff,
+            // a colour given at eight bits (2.14.13): as it is, so a colour that changes every frame changes smoothly
+            Integer fine = frameFine.isEmpty() ? null : frameFine.get(s.key);
+            float cr = fine == null ? s.color.red4 / 15f : ((fine >> 16) & 0xFF) / 255f;
+            float cg = fine == null ? s.color.green4 / 15f : ((fine >> 8) & 0xFF) / 255f;
+            float cb = fine == null ? s.color.blue4 / 15f : (fine & 0xFF) / 255f;
+            out.add(new FrameLight(s.key, new float[]{(float) s.x, (float) s.y, (float) s.z, s.level, cr,
+                    cg, cb, s.range, (float) s.dx, (float) s.dy, (float) s.dz, s.outerCos, s.innerCos, s.falloff,
                     s.color == ColorRGB4.UV ? 1f : 0f, s.color.absorbs ? 1f : 0f}, framePoses.isEmpty() ? null : framePoses.get(s.key), s.x, s.y, s.z));
         }
         return out;
@@ -691,7 +718,8 @@ public final class DynamicLightsCompat {
         if (frame != frameSourcesFrame || level != frameSourcesLevel || partialTick != frameSourcesPartialTick) {
             List<DynamicSource> list = new ArrayList<>();
             framePoses.clear();
-            collectExternal(level, partialTick, list::add, framePoses);
+            frameFine.clear();
+            collectExternal(level, partialTick, list::add, framePoses, frameFine);
             frameSources = list.isEmpty() ? NO_SOURCES : list.toArray(new DynamicSource[0]);
             frameSourcesFrame = frame;
             frameSourcesLevel = level;
@@ -839,10 +867,17 @@ public final class DynamicLightsCompat {
             vr = vis[0];
             vg = vis[1];
             vb = vis[2];
+        } else if (slabs && DynamicLightField.unslotted(s.key)) {
+            return; // in the block volume with no slab to be had (2.14.12): not drawn
         }
-        acc[0] = Math.max(acc[0], s.color.red4 * scale * vr);
-        acc[1] = Math.max(acc[1], s.color.green4 * scale * vg);
-        acc[2] = Math.max(acc[2], s.color.blue4 * scale * vb);
+        // a colour given at eight bits (2.14.13): as it is, in fifteenths of a level as the four bits are
+        Integer fine = frameFine.isEmpty() ? null : frameFine.get(s.key);
+        float cr = fine == null ? s.color.red4 : ((fine >> 16) & 0xFF) / 17f;
+        float cg = fine == null ? s.color.green4 : ((fine >> 8) & 0xFF) / 17f;
+        float cb = fine == null ? s.color.blue4 : (fine & 0xFF) / 17f;
+        acc[0] = Math.max(acc[0], cr * scale * vr);
+        acc[1] = Math.max(acc[1], cg * scale * vg);
+        acc[2] = Math.max(acc[2], cb * scale * vb);
     }
 
     /**
@@ -1207,6 +1242,8 @@ public final class DynamicLightsCompat {
                 vr = vis[0];
                 vg = vis[1];
                 vb = vis[2];
+            } else if (slabs && source.external && DynamicLightField.unslotted(source.key)) {
+                continue; // in the block volume with no slab to be had (2.14.12): not drawn
             }
             r = Math.max(r, Math.round(source.color.red4 * scale * vr));
             g = Math.max(g, Math.round(source.color.green4 * scale * vg));
@@ -1325,7 +1362,7 @@ public final class DynamicLightsCompat {
     @Nullable
     private static ColorRGB4 sampleShipMirrorHue(ColoredLightEngine engine, LevelAccessor level, double x, double y, double z) {
 		LevelAttachments attachments = (LevelAttachments) level;
-        if (!VsCompat.hasShipMirrors(attachments)) return null;
+        if (engine == null || !VsCompat.hasShipMirrors(attachments)) return null;
 
         int[] max = new int[3];
         double[] world = VsCompat.shipyardToWorld(attachments, x, y, z);

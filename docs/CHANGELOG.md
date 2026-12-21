@@ -6,6 +6,97 @@ Planned
 - keep Valkyrien Skies compatibility on every version where VS exists
 - add Sable / Create Aeronautics compatibility alongside Valkyrien Skies where possible
 
+2026-12-18 (2.14.16)
+- Flywheel turned itself off on NVIDIA cards (Create's moving parts, contraptions and every other Flywheel-drawn
+  object fell back to the slow vanilla path, and `/flywheel backend` found neither backend available): 2.14.14's
+  dynamic-light visibility named a variable `half`, a word GLSL reserves, so NVIDIA's compiler refused every Flywheel
+  program that includes colored_light.glsl. Renamed in that file and in the two other shaders that carry the same
+  code (Embeddium's terrain light.glsl and the entity shader), which NVIDIA accepted but stricter drivers may not.
+
+2026-12-15 (2.14.15)
+- Opening a Create Ponder scene with an entity in it (a minecart, an item on a belt, a deployer's hand) crashed the game:
+  the entity renderer asked for the coloured light of Ponder's scene, a level of its own that has none. Every renderer and
+  event of the mod now stands down to vanilla's light in a level without coloured light (Ponder's scenes, schematic and
+  other preview levels): such a scene is lit as without the mod. The block renderers (Embeddium's flat and smooth light),
+  the block entity NBT cache, the level tick, chunk load and unload events, the frustum update and the /cl commands check
+  for the level's coloured light first as well.
+- Colours for Iron's Spells 'n Spellbooks (entities.json): the spell portal is purple, the black hole and ender spells
+  violet, the eldritch blast and sculk tentacles teal, frost and lightning spells ice and lightning blue, fire spells and
+  the fiery dagger orange, the ominous fire orb soul blue, the spectral hammer gold, dragon's breath magenta, the summoned
+  vex grey as a vex; the fireballs, bolts, comets, missiles, wisps, acid orb, firefly swarm and the fire boss in the
+  colours the pack's Lively Lighting files give them, so a light block placed for them is the same colour.
+- Iron's glowing blocks take the colour of what glows in them (emitters.json) rather than of their particle texture: a
+  lit brazier burns like a campfire, a soul brazier like soul fire, a firefly jar yellow-green, a cinderous soul rune
+  amber (they came out near white, from glass, logs and the rune's dark first frame).
+
+2026-12-14 (2.14.14)
+- Spot lights (flashlights, headlights, placed spotlights) go round blocks as a lamp's light does again, and no longer cast
+  hard shadows. 2.14.12 had given them a straight line of sight (a cell lit only as far as the straight line from the light
+  to it was open) and cut their way round a corner at three blocks of detour: every block in a beam threw a sharp shadow,
+  and both were worked out from the cell the light stood in, so the shadows' edges jumped a block whenever the holder moved
+  and changed with every zoom step of a flashlight, and the lit ground flashed as they did. Both are removed (the switches
+  -Dcolorfullighting.spotWrap and -Dcolorfullighting.spotSight with them): a spot's way round a corner is weighed against
+  the reach it has left, as before 2.14.12.
+- What 2.14.12 fixed for long beams stays, in a form that changes smoothly. A beam with more reach left than the half size
+  of its slab (49 blocks in the largest: a headlight of 63 to 90 blocks, a flashlight zoomed to 90) read a cell its light
+  never reaches as a detour of that half size and kept 16 to 43 percent of its light behind a solid floor or wall; 2.14.12
+  gave such cells nothing, but a cell reached by a detour just short of the half size still kept that much, a step at the
+  edge of where the light goes round. A detour is now weighed against the reach left but never against more than the half
+  size, so a cell never reached gets nothing and the share falls continuously as the detour grows. Lights of 49 blocks and
+  less are as before 2.14.12.
+
+2026-12-13 (2.14.13)
+- A dynamic light may ask for its colour at full eight bits a channel (DynamicLightSink.FINE_COLOR). Colours are kept at
+  four bits a channel, sixteen shades, which is plenty for a colour that stays put; a colour that changes every frame
+  (Lively Lighting's rainbow lights) stepped from shade to shade, up to a fifteenth of a channel at a time. Such a light's
+  colour now goes to the terrain's shaders (Embeddium and Flywheel) and into the light an entity is drawn with as given.
+  Baked into chunk meshes (the lightmap renderer, under a shader pack) it stays four bits. Every other light is unchanged.
+  Off with -Dcolorfullighting.fineColors=false.
+
+2026-12-12 (2.14.12)
+- Doors, ladders, vines, rails, glass panes, iron bars, torches, crossed plants (tall grass, sunflowers and the other double
+  plants among them), lily pads, glow lichen, redstone dust, levers and the other models drawn without ambient occlusion
+  showed a step of coloured light at every block edge: the seam between a door's two halves, between two ladders, along a
+  row of panes. Embeddium lights such a model flat, one light per quad from one cell, so where the coloured light changes
+  from block to block each block's quads had their own. Each vertex is now lit from the light field at its own place:
+  trilinear between the eight cells round the point half a block in front of the face (at the point for a crossed plane),
+  colour and sky alike, cells holding a full opaque block left out. Quads that meet take the same light where they meet.
+  No shading is added; light sources keep their own light. Off with -Dcolorfullighting.flatLightField=false.
+  - 2.14.11's fix for double plants worked on the smooth-lighting path only, which vanilla's crossed plants never take
+    (their models have no ambient occlusion): it now covers modded crossed planes with ambient occlusion, and the change
+    above covers the rest.
+- Two trapdoors side by side, and the floor under a door beside the floor next to it, could meet at a seam of light. Smooth
+  lighting bounds the light a face takes from the cells round it by the light of the face's own cell (so light that came
+  round something that stops it doesn't spread over the face, 2026-10-10); a door's, trapdoor's or stained glass's cell is
+  dim because the block filters the light, and taken as the bound it cut the cells round it on one side of a block edge and
+  not on the other. A cell holding a block that lets part of the light through (filters.json, absorption under 15) is no
+  longer taken as the bound; blocks that stop light outright still are.
+- New client option aoStyle (EVEN, the default, or VANILLA; -Dcolorfullighting.aoStyle=vanilla|even overrides it). The
+  shadow ambient occlusion draws on the ground round a block follows the block evenly on all four corners with Embeddium,
+  which splits each block face into its two triangles along the diagonal through the face's brighter corners; the game
+  without Embeddium splits every face along one fixed diagonal, so two corners of that shadow spread and two are cut off, a
+  slanted shape. Colorful Lighting doesn't change which way a face is split; VANILLA keeps every face in the model's own
+  order, the game's diagonal, for those who prefer its look. Takes effect as chunks are rebuilt.
+- A long beam lit the room under the floor it shone on. Three causes in the slabs that say where a dynamic light may go:
+  a cell the light never reaches was read as a detour of half the slab's size (49 blocks in the largest), so a beam with
+  more reach left than that (a headlight of 63 to 90 blocks, a flashlight zoomed to 90) kept 16 to 43 percent of its light
+  behind any solid floor or wall near it (2 to 6 levels); such a cell now gets none. A spot light's way round a corner was
+  weighed against all the reach it had left, so a beam went down a stairwell and back under the floor it lit at nearly full
+  strength (13 under the beam where a lamp's light gives 7); a spot now lights what its straight line reaches and goes round
+  an edge by 3 blocks of detour, its shadow's edge soft over about a block (-Dcolorfullighting.spotWrap, 0 for the old
+  weighing; -Dcolorfullighting.spotSight=false to leave the straight line out), and a beam pointed through an opening lights
+  what it hits beyond at full strength; so a lamp beside a floor's edge no longer lights the room under that floor in the
+  shape of its beam either. And only full opaque blocks stopped dynamic light: a floor of slabs or stairs let a beam through
+  whole (14 under it, 0 from a lamp's light); a block whose own shape closes its top or bottom face to light as the game
+  judges it (slabs, stairs, snow layers, farmland) now stops it as a full block does (-Dcolorfullighting.slabFloors=false).
+  Glass, carpets and trapdoors let it through, as they let a lamp's light through.
+- A room lit by many long beams (placed spotlights, end rods on ships, flashlights) had some of them shining through its floor
+  and walls: the largest slab size has 4 slots, and every light past them was drawn with nothing in its way. A light whose
+  own size is full now takes a free slab of a smaller size (32 slots of the smallest, 16 of the middle one), drawn as far as
+  that slab reaches and never past it; a light keeps the slab it has while it stands, so a still lamp's slab is built once
+  and rebuilt only when blocks in its box change; and a light in the block volume round the camera that can't have any slab
+  is not drawn rather than drawn through the blocks. The slab textures and their memory are as before.
+
 2026-12-08 (2.14.11)
 - Tall grass, large ferns, sunflowers, lilacs and other double plants showed a seam of light between their two halves. Crossed-plane
   quads (neither aligned to a block face nor parallel to one) took their light from each block's own face data; each vertex is

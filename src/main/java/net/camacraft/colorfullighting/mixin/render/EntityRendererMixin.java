@@ -46,6 +46,12 @@ public class EntityRendererMixin {
         if (!ColoredLightEngine.isEnabled()) {
             return;
         }
+        // a level without a coloured-light engine (Create's Ponder scenes, schematic and other preview levels) is lit as vanilla
+        // lights it (2.14.15; it crashed the game there before)
+        ColoredLightEngine engine = entity.level() instanceof LevelAttachments attachments ? attachments.colorfullighting$getEngine() : null;
+        if (engine == null) {
+            return;
+        }
         BlockPos blockpos = BlockPos.containing(entity.getLightProbePosition(partialTicks));
         int skyLight = entity.level().getBrightness(LightLayer.SKY, blockpos);
         net.minecraft.world.phys.Vec3 probe = entity.getLightProbePosition(partialTicks);
@@ -53,7 +59,7 @@ public class EntityRendererMixin {
         boolean exact = net.camacraft.colorfullighting.compat.dynamiclights.DynamicLightsCompat.beginEntitySample();
         ColorRGB8 color;
         try {
-            color = ((LevelAttachments) entity.level()).colorfullighting$getEngine().sampleTrilinearLightColor(probe);
+            color = engine.sampleTrilinearLightColor(probe);
         } finally {
             if (exact) net.camacraft.colorfullighting.compat.dynamiclights.DynamicLightsCompat.endEntitySample();
         }

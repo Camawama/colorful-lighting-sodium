@@ -6,6 +6,7 @@ import net.camacraft.colorfullighting.common.accessors.BlockStateAccessor;
 import net.camacraft.colorfullighting.common.accessors.ClientAccessor;
 import net.camacraft.colorfullighting.common.accessors.LevelAccessor;
 import net.camacraft.colorfullighting.common.accessors.mixin.LevelAttachments;
+import org.jetbrains.annotations.Nullable;
 import net.camacraft.colorfullighting.common.util.ColorRGB4;
 import net.camacraft.colorfullighting.common.util.ColorRGB8;
 import net.camacraft.colorfullighting.common.util.WeakList;
@@ -242,6 +243,21 @@ public class ColoredLightEngine {
     
     public static boolean isEnabled() {
         return enabled;
+    }
+
+    /**
+     * The engine of the level a renderer is drawing, or null where there is none: a level that is not the game's own world
+     * (Create's Ponder scenes, schematic and contraption preview levels, other mods' virtual levels) has no coloured light, and
+     * whatever is drawn in it is lit as vanilla lights it (2.14.15; such a level crashed the entity renderer before).
+     */
+    @Nullable
+    public static ColoredLightEngine of(@Nullable Object level) {
+        return level instanceof LevelAttachments attachments ? attachments.colorfullighting$getEngine() : null;
+    }
+
+    /** {@link #isEnabled()} and the level has an engine: the coloured paths may run for it. */
+    public static boolean activeFor(@Nullable Object level) {
+        return enabled && of(level) != null;
     }
     
     public static void onPacksInitialized() {

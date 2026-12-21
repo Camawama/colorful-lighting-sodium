@@ -3,6 +3,7 @@ package net.camacraft.colorfullighting.mixin.compat.sodium.embeddium;
 import net.camacraft.colorfullighting.common.ColoredLightEngine;
 import net.camacraft.colorfullighting.compat.sodium.SodiumAoFaceDataExtension;
 import net.camacraft.colorfullighting.compat.sodium.SodiumPackedLightData;
+import net.camacraft.colorfullighting.compat.sodium.VertexLightField;
 import me.jellysquid.mods.sodium.client.model.light.data.LightDataAccess;
 import me.jellysquid.mods.sodium.client.model.light.data.QuadLightData;
 import me.jellysquid.mods.sodium.client.model.light.smooth.SmoothLightPipeline;
@@ -84,7 +85,7 @@ public abstract class SodiumSmoothLightPipelineMixin {
         
         SodiumAoFaceDataExtension faceData = (SodiumAoFaceDataExtension) faceDataObj;
 
-        if (!ColoredLightEngine.isEnabled()) {
+        if (!ColoredLightEngine.activeFor(this.lightCache.getWorld())) {
             int lightMap = faceData.getBlendedLightMap(w);
             float ao = faceData.getBlendedShade(w);
 
@@ -120,7 +121,7 @@ public abstract class SodiumSmoothLightPipelineMixin {
 
         float ao = (n1.getBlendedShade(w) * n1d) + (n2.getBlendedShade(w) * n2d);
         
-        if (!ColoredLightEngine.isEnabled()) {
+        if (!ColoredLightEngine.activeFor(this.lightCache.getWorld())) {
             // Replicate vanilla/Sodium logic
             // We need to get the blended lightmap from n1 and n2, unpack them, interpolate, and repack
             int lm1 = n1.getBlendedLightMap(w);
@@ -151,47 +152,33 @@ public abstract class SodiumSmoothLightPipelineMixin {
     }
 
     /**
-     * 2.14.11: a quad that is neither aligned to a block face nor parallel to one (the crossed planes of tall grass, ferns,
-     * flowers, sunflowers, lilacs, crops) took its light from the AO face data of four block faces, so the two halves of a double
-     * plant, each blended from its own block's rows of cells, met at a seam of light. Each vertex of such a quad is now lit by
-     * the light field at its own position (trilinear between the eight cell centres round it, sky light and colour alike,
-     * cells that are full opaque blocks left out so a plant on dirt is not darkened): a vertex both halves share gets the same
-     * value from either. The AO shade is untouched. Off with -Dcolorfullighting.plantLightField=false.
+     * 2.14.11: a quad that is neither aligned to a block face nor parallel to one (crossed planes on a model with ambient
+     * occlusion: modded plants and crops) took its light from the AO face data of four block faces, so two such quads meeting
+     * at a block border, each blended from its own block's rows of cells, met at a seam of light. Each vertex of such a quad is
+     * now lit by the light field at its own position ({@link VertexLightField}, read at the point: no face to read in front
+     * of); the AO shade is untouched. Vanilla's crossed plants, doors, ladders and the other models without ambient occlusion
+     * are lit flat and take the same field in the flat pipeline (2.14.12). Off with -Dcolorfullighting.plantLightField=false.
      */
     @Inject(method = "calculate", at = @At("RETURN"), require = 0)
     private void colorfullighting$continuousPlantLight(ModelQuadView quad, BlockPos pos, QuadLightData out, Direction cullFace, Direction lightFace, boolean shade, CallbackInfo ci) {
-        if (!PLANT_FIELD || !ColoredLightEngine.isEnabled() || cullFace != null) return;
+        if (!VertexLightField.PLANTS || !ColoredLightEngine.activeFor(this.lightCache.getWorld()) || cullFace != null) return;
         int flags = quad.getFlags();
         if ((flags & (ModelQuadFlags.IS_ALIGNED | ModelQuadFlags.IS_PARALLEL)) != 0) return;
         ColoredLightEngine engine = ((LevelAttachments) this.lightCache.getWorld()).colorfullighting$getEngine();
         ColoredLightEngine.SectionCursor cursor = engine.acquireCursor();
         int facing = net.camacraft.colorfullighting.compat.dynamiclights.DynamicLightsCompat.facingBits(lightFace);
         for (int i = 0; i < 4; i++) {
-            float fx = pos.getX() + quad.getX(i) - 0.5f;
-            float fy = pos.getY() + quad.getY(i) - 0.5f;
-            float fz = pos.getZ() + quad.getZ(i) - 0.5f;
-            int x0 = (int) Math.floor(fx), y0 = (int) Math.floor(fy), z0 = (int) Math.floor(fz);
-            float tx = fx - x0, ty = fy - y0, tz = fz - z0;
-            float sw = 0, sr = 0, sg = 0, sb = 0, ss = 0;
-            for (int c = 0; c < 8; c++) {
-                int dx = c & 1, dy = (c >> 1) & 1, dz = (c >> 2) & 1;
-                float w = (dx == 0 ? 1 - tx : tx) * (dy == 0 ? 1 - ty : ty) * (dz == 0 ? 1 - tz : tz);
-                if (w <= 0f) continue;
-                int word = this.lightCache.get(x0 + dx, y0 + dy, z0 + dz);
-                if (LightDataAccess.unpackFO(word)) continue;
-                int col = SodiumPackedLightData.packDataFromRGB4(LightDataAccess.unpackSL(word), engine.sampleLightColorPacked(cursor, x0 + dx, y0 + dy, z0 + dz));
-                sw += w;
-                sr += w * SodiumPackedLightData.unpackRed(col);
-                sg += w * SodiumPackedLightData.unpackGreen(col);
-                sb += w * SodiumPackedLightData.unpackBlue(col);
-                ss += w * SodiumPackedLightData.unpackSkyLight(col);
-            }
-            if (sw <= 0f) continue;
-            float inv = 1f / sw;
-            out.lm[i] = SodiumPackedLightData.withFacing(SodiumPackedLightData.packData(Math.round(ss * inv), Math.round(sr * inv), Math.round(sg * inv), Math.round(sb * inv)), facing);
+            int v = this.colorfullighting$field.sample(this.lightCache, engine, cursor, pos, quad.getX(i), quad.getY(i), quad.getZ(i), null);
+            if (v != VertexLightField.NONE) out.lm[i] = SodiumPackedLightData.withFacing(v, facing);
         }
     }
 
     @Unique
-    private static final boolean PLANT_FIELD = !"false".equals(System.getProperty("colorfullighting.plantLightField"));
+    private final VertexLightField colorfullighting$field = new VertexLightField();
+
+    /** Embeddium resets the pipeline for each section it builds: the cells read for the field are forgotten with its own cache. */
+    @Inject(method = "reset", at = @At("HEAD"), require = 0)
+    private void colorfullighting$resetField(CallbackInfo ci) {
+        this.colorfullighting$field.reset();
+    }
 }

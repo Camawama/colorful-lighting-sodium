@@ -374,9 +374,14 @@ public final class VoxelOcclusion {
         longestNanos.accumulateAndGet(took, Math::max);
     }
 
-    /** What stops light: an opaque full cube; what tints it: Colorful Lighting's filters; everything else lets it through, as vanilla's light does mostly. */
+    /**
+     * What stops light: an opaque full cube, and (2.14.12) a block whose own shape closes its top or bottom face to light as
+     * vanilla judges it ({@code useShapeForLightOcclusion}: slabs, stairs, a daylight detector), so a floor of slabs stops a
+     * dynamic light as it stops a lamp's ({@code -Dcolorfullighting.slabFloors=false}: only full cubes, as before); what tints
+     * it: Colorful Lighting's filters; everything else lets it through, as vanilla's light does mostly.
+     */
     static void write(byte[] data, int i, ClientLevel level, LevelWrapper accessor, BlockPos pos, BlockState state) {
-        if (state.isSolidRender(level, pos)) {
+        if (state.isSolidRender(level, pos) || SLAB_FLOORS && closesUpOrDown(state, level, pos)) {
             data[i] = data[i + 1] = data[i + 2] = 0;
             return;
         }
@@ -397,6 +402,15 @@ public final class VoxelOcclusion {
         data[i] = (byte) (through.red4 * 17);
         data[i + 1] = (byte) (through.green4 * 17);
         data[i + 2] = (byte) (through.blue4 * 17);
+    }
+
+    private static final boolean SLAB_FLOORS = !"false".equalsIgnoreCase(System.getProperty("colorfullighting.slabFloors", "true"));
+
+    /** Whether a block's shape closes its whole top or bottom face to light (vanilla's face occlusion: a slab, stairs). */
+    private static boolean closesUpOrDown(BlockState state, ClientLevel level, BlockPos pos) {
+        if (!state.useShapeForLightOcclusion()) return false;
+        return net.minecraft.world.level.block.Block.isFaceFull(state.getFaceOcclusionShape(level, pos, net.minecraft.core.Direction.DOWN), net.minecraft.core.Direction.DOWN)
+                || net.minecraft.world.level.block.Block.isFaceFull(state.getFaceOcclusionShape(level, pos, net.minecraft.core.Direction.UP), net.minecraft.core.Direction.UP);
     }
 
     public static void onLevelUnload() {

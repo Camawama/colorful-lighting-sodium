@@ -67,7 +67,23 @@ public class Config {
 
     public static void setColorFilters(HashMap<ResourceLocation, VariantList<ColorFilter>> filters) {
         colorFilters = byBlock(filters);
+        Set<Block> partly = new HashSet<>();
+        for (Map.Entry<Block, VariantList<ColorFilter>> e : colorFilters.entrySet()) {
+            if (e.getValue().anyMatch(f -> f != null && f.absorption() < 15)) partly.add(e.getKey());
+        }
+        partlyFiltering = partly;
         recomputeBlocksNeedingNbt();
+    }
+
+    /** The blocks a filter lets part of the light through (an absorption under 15, or the block's own); see {@link #partlyFilters}. */
+    private static volatile Set<Block> partlyFiltering = Collections.emptySet();
+
+    /**
+     * Whether a filter of {@code light/filters.json} lets part of the light through this block (2.14.12: smooth lighting does
+     * not take the light of such a block's cell as the bound of what reaches a face round it; chunk-build threads).
+     */
+    public static boolean partlyFilters(Block block) {
+        return partlyFiltering.contains(block);
     }
 
     public static void setColorAbsorbers(HashMap<ResourceLocation, VariantList<ColorEmitter>> absorbers) {
@@ -127,7 +143,10 @@ public class Config {
      */
     @Nullable
     private static CompoundTag nbtFor(LevelAccessor level, VariantList<?> config, BlockPos pos) {
-        return config.needsNbt() ? ((LevelAttachments) level).colorfullighting$getNbtCache().get(pos) : null;
+        if (!config.needsNbt()) return null;
+        // a level without coloured light (another mod's virtual level) keeps no block entity snapshots (2.14.15)
+        BlockEntityNbtCache cache = level instanceof LevelAttachments attachments ? attachments.colorfullighting$getNbtCache() : null;
+        return cache == null ? null : cache.get(pos);
     }
 
     public static ColorRGB4 getColorEmission(@NotNull LevelAccessor level, BlockPos pos) { return getColorEmission(level, pos, level.getBlockState(pos)); }

@@ -27,6 +27,7 @@
     "compat.sodium.SodiumFluidRendererMixin",
     "compat.sodium.embeddium.SodiumFlatLightPipelineMixin",
     "compat.sodium.embeddium.SodiumSmoothLightPipelineMixin",
+    "compat.sodium.embeddium.BlockRendererAoStyleMixin",
     "compat.sodium.SodiumQuadLighterMixin",
     "compat.sodium.SodiumLightDataAccessMixin",
     "compat.sodium.SodiumAoFaceDataMixin",

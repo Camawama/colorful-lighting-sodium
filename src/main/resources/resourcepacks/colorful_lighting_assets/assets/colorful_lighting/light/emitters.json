@@ -244,6 +244,11 @@
 	"minecraft:wall_torch": "vanilla",
 	"minecraft:crying_obsidian": "#9800ba",
 
+	"irons_spellbooks:brazier": "#ffac4d",
+	"irons_spellbooks:brazier_soul": "#36d9e6",
+	"irons_spellbooks:firefly_jar": "#e6ff7a",
+	"irons_spellbooks:cinderous_soul_rune": "#ffa21a",
+
 	"betterend:aurora_crystal": "auto",
 	"betterendforge:aurora_crystal": "auto"
 }

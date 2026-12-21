@@ -63,6 +63,7 @@ public final class BeaconEffectSync {
         accessor.colorfullighting$setPrimaryPower(primary.orElse(null));
         accessor.colorfullighting$setSecondaryPower(secondary.orElse(null));
 	    
-	    ((LevelAttachments) level).colorfullighting$getNbtCache().onBlockEntityDataChanged(pos);
+	    BlockEntityNbtCache nbtCache = ((LevelAttachments) level).colorfullighting$getNbtCache();
+	    if (nbtCache != null) nbtCache.onBlockEntityDataChanged(pos);
     }
 }

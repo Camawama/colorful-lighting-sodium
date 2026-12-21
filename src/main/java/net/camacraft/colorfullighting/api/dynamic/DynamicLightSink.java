@@ -60,8 +60,19 @@ public interface DynamicLightSink {
      */
     int KEEPS_SKY = 0x10000000;
 
+    /**
+     * Or'd into {@code rgb}: the colour is drawn at its full eight bits a channel where the terrain's shaders draw the dynamic
+     * lights and in the light an entity is drawn with, instead of the four bits Colorful Lighting keeps its colours in. For a
+     * light whose colour changes smoothly from frame to frame (a colour running round the rainbow), which stepped from one of
+     * the sixteen shades of a channel to the next. Baked into meshes and light storage it is four bits as any colour. A build
+     * before 2.14.13 has no such field: look it up by reflection and send the colour without it.
+     *
+     * @since 2.14.13
+     */
+    int FINE_COLOR = 0x20000000;
+
     /** The bits of {@code rgb} that are no colour. */
-    int FLAGS = BLACKLIGHT | ABSORB | SHIPS_ONLY | NOT_ON_SHIPS | KEEPS_SKY;
+    int FLAGS = BLACKLIGHT | ABSORB | SHIPS_ONLY | NOT_ON_SHIPS | KEEPS_SKY | FINE_COLOR;
 
     void point(long ownerKey, double x, double y, double z, float level, int rgb, int falloff, float range);
 

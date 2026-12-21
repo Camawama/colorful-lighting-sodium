@@ -91,7 +91,9 @@ public abstract class SodiumAoFaceDataMixin implements SodiumAoFaceDataExtension
         if (LightDataAccess.unpackEM(cache.get(x, y, z))) {
             return packed;
         }
-        return limitLight(packed, limit8, skyLimit4);
+        int limited = limitLight(packed, limit8, skyLimit4);
+        if (limited != packed) this.colorfullighting$cut = true;
+        return limited;
     }
 
     /** Scales a sample's block light down (hue kept) so its brightest channel is at most {@code limit8}. */
@@ -241,10 +243,43 @@ public abstract class SodiumAoFaceDataMixin implements SodiumAoFaceDataExtension
      */
     @Inject(method = "initLightData", at = @At("RETURN"))
     public void colorfullighting$initLightData(LightDataAccess cache, BlockPos pos, Direction direction, boolean offset, CallbackInfo ci) {
-        if (!ColoredLightEngine.isEnabled()) {
+        // a world without a coloured-light engine keeps Sodium's own light data, read back as vanilla's (2.14.15)
+        this.colorfullighting$plain = !ColoredLightEngine.activeFor(cache.getWorld());
+        if (this.colorfullighting$plain) {
             return;
         }
+        boolean reach = ColorfulLightingConfig.smoothLightStaysBehindBlockers();
+        this.colorfullighting$cut = false;
+        colorfullighting$fill(cache, pos, direction, offset, reach);
+        // 2.14.12: the bound below is taken from the face's own cell, which says how much light can reach the face round
+        // what stops it. A cell that holds a block filtering part of the light (a door, a trapdoor, stained glass or a pane,
+        // water: filters.json with an absorption under 15) is dim because of that block, not because it lies behind
+        // something, and taken as the bound it cut the light of the open cells round it on one side of a block edge and not
+        // on the other: two trapdoors side by side, or the floor under a door and the floor beside it, met at a seam. Such a
+        // cell is not taken as a bound (blocks that stop light outright still are).
+        if (reach && this.colorfullighting$cut) {
+            int word = cache.get(pos.getX() + (offset ? direction.getStepX() : 0), pos.getY() + (offset ? direction.getStepY() : 0), pos.getZ() + (offset ? direction.getStepZ() : 0));
+            boolean ownCell = offset && LightDataAccess.unpackFO(word);
+            BlockPos.MutableBlockPos ref = this.colorfullighting$ref.set(pos);
+            if (offset && !ownCell) ref.move(direction);
+            if (Config.partlyFilters(cache.getWorld().getBlockState(ref).getBlock())) {
+                colorfullighting$fill(cache, pos, direction, offset, false);
+            }
+        }
+    }
 
+    /** This face's light data is Sodium's own: the world it was read from has no coloured-light engine. */
+    @Unique
+    private boolean colorfullighting$plain;
+
+    /** Whether a sample was cut by the bound in the last {@link #colorfullighting$fill}. */
+    @Unique
+    private boolean colorfullighting$cut;
+    @Unique
+    private final BlockPos.MutableBlockPos colorfullighting$ref = new BlockPos.MutableBlockPos();
+
+    @Unique
+    private void colorfullighting$fill(LightDataAccess cache, BlockPos pos, Direction direction, boolean offset, boolean reach) {
         final int x = pos.getX();
         final int y = pos.getY();
         final int z = pos.getZ();
@@ -279,7 +314,6 @@ public abstract class SodiumAoFaceDataMixin implements SodiumAoFaceDataExtension
 
         // Edges reach the face only as far as the face's own cell lets light through, corners only as far as
         // the brighter of their two edges (getReachingNeighborLight).
-        final boolean reach = ColorfulLightingConfig.smoothLightStaysBehindBlockers();
         final int limit = reach ? reachLimit(calm, calm) : Integer.MAX_VALUE;
         final int skyLimit = reach ? skyReach(calm, calm) : 15;
 
@@ -351,7 +385,7 @@ public abstract class SodiumAoFaceDataMixin implements SodiumAoFaceDataExtension
     public void unpackLightData() {
         int[] lm = this.lm;
 
-        if (!ColoredLightEngine.isEnabled()) {
+        if (!ColoredLightEngine.isEnabled() || this.colorfullighting$plain) {
             // Replicate vanilla/Sodium logic
             float[] bl = this.bl;
             float[] sl = this.sl;
@@ -391,7 +425,7 @@ public abstract class SodiumAoFaceDataMixin implements SodiumAoFaceDataExtension
     @Override
     public int getBlendedLightMap(float[] w) {
         ensureUnpacked();
-        if (!ColoredLightEngine.isEnabled()) {
+        if (!ColoredLightEngine.isEnabled() || this.colorfullighting$plain) {
             // Replicate vanilla/Sodium logic
             float r = weightedSum(this.bl, w);
             float s = weightedSum(this.sl, w);

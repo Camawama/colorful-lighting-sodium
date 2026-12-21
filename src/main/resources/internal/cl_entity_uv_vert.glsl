@@ -31,17 +31,24 @@ uniform float cl_uvFieldSize;
 float cl_entityUvVisibility(vec4 s, vec3 at, float remaining) {
     int cls = int(s.w / 1000.0);
     float slot = s.w - float(cls) * 1000.0;
+    // a slab smaller than its light's reach (2.14.12): its class plus 3, nothing drawn past its edge
+    bool cut = cls >= 3;
+    if (cut) cls -= 3;
     int ship = int(slot / 100.0) - 1;
     slot -= float(ship + 1) * 100.0;
     float size = cls == 0 ? cl_dynSlabSize.x : cls == 1 ? cl_dynSlabSize.y : cl_dynSlabSize.z;
     float count = cls == 0 ? cl_dynSlabCount.x : cls == 1 ? cl_dynSlabCount.y : cl_dynSlabCount.z;
     vec3 off = at - s.xyz;
     if (ship >= 0) off = vec3(dot(cl_dynShipAxes[ship * 3].xyz, off), dot(cl_dynShipAxes[ship * 3 + 1].xyz, off), dot(cl_dynShipAxes[ship * 3 + 2].xyz, off));
+    if (cut && (any(lessThan(off, vec3(0.0))) || any(greaterThan(off, vec3(size))))) return 0.0;
     vec3 local = clamp(off, vec3(0.5), vec3(size - 0.5));
     vec3 tc = vec3(local.xy / size, (slot * size + local.z) / (size * count));
     vec4 v = cls == 0 ? textureLod(cl_dynSlabTex0, tc, 0.0) : cls == 1 ? textureLod(cl_dynSlabTex1, tc, 0.0) : textureLod(cl_dynSlabTex2, tc, 0.0);
-    float detour = v.a * (size - 1.0) * 0.5;
-    return max(v.r, max(v.g, v.b)) * clamp(1.0 - detour / max(remaining, 1.0e-3), 0.0, 1.0);
+    // the detour weighed against the reach left, at most the slab's half size (2.14.14): a cell the light never reached (alpha
+    // 1, a detour of the half size) gets nothing, and the share falls continuously as a detour grows
+    float halfSize = (size - 1.0) * 0.5;
+    float detour = v.a * halfSize;
+    return max(v.r, max(v.g, v.b)) * clamp(1.0 - detour / max(min(remaining, halfSize), 1.0e-3), 0.0, 1.0);
 }
 
 // rel: the vertex relative to the camera along the world's axes (2.12.0: the game's own inverse view rotation gives it for

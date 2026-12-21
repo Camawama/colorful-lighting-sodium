@@ -60,6 +60,9 @@ public class ColorfulLightingConfig {
     public static final ForgeConfigSpec.BooleanValue DH_LODS_HIDDEN_IN_FLUIDS;
     public static final ForgeConfigSpec.BooleanValue DH_TRANSLUCENT_LODS_KEEP_DH_FADE;
     public static final ForgeConfigSpec.BooleanValue SMOOTH_LIGHT_STAYS_BEHIND_BLOCKERS;
+    /** How a quad's two triangles are split under smooth lighting (2.14.12; see {@link #aoStyle()}). */
+    public enum AoStyle { EVEN, VANILLA }
+    public static final ForgeConfigSpec.EnumValue<AoStyle> AO_STYLE;
     public static final ForgeConfigSpec.BooleanValue XAERO_MINIMAP_COLORS;
     public static final ForgeConfigSpec.BooleanValue XAERO_WORLD_MAP_COLORS;
     public static final ForgeConfigSpec.BooleanValue PARTICLE_LIGHT_RAMPS;
@@ -146,6 +149,14 @@ public class ColorfulLightingConfig {
                         "blocks that stop it: no bright patch under and beside a shut door on its dark side, no light round",
                         "a beacon or lamp walled in tinted glass. Off: the old blend, which spread such light a block wide.")
                 .define("smoothLightStaysBehindBlockers", true);
+        AO_STYLE = BUILDER
+                .comment(
+                        "Which diagonal a block face's two triangles are split along under smooth lighting. EVEN: Embeddium's",
+                        "choice, the diagonal through the face's brighter corners, so the shadow round a block standing on the",
+                        "ground follows the block on all four corners. VANILLA: the game's own fixed diagonal, so two of the four",
+                        "corners of that shadow spread and two are cut off (the slanted, rhombus-like shadow of the game without",
+                        "Embeddium). Takes effect as chunks are rebuilt (F3+A). -Dcolorfullighting.aoStyle=vanilla|even overrides it.")
+                .defineEnum("aoStyle", AoStyle.EVEN);
         XAERO_MINIMAP_COLORS = BUILDER
                 .comment(
                         "Xaero's Minimap with its Lighting option on, on the chunks the minimap draws itself (without Xaero's",
@@ -332,6 +343,18 @@ public class ColorfulLightingConfig {
     /** Safe before the config file is loaded; on (the default) until the config is available. */
     public static boolean smoothLightStaysBehindBlockers() {
         return !SPEC.isLoaded() || SMOOTH_LIGHT_STAYS_BEHIND_BLOCKERS.get();
+    }
+
+    private static final String AO_STYLE_PROPERTY = System.getProperty("colorfullighting.aoStyle");
+
+    /**
+     * The split of a quad's triangles under smooth lighting (2.14.12): EVEN leaves Embeddium's choice by brightness, VANILLA
+     * keeps every quad's vertices in the model's order, the game's fixed diagonal. Chunk-build threads; safe before the
+     * config file is loaded (EVEN).
+     */
+    public static AoStyle aoStyle() {
+        if (AO_STYLE_PROPERTY != null) return "vanilla".equalsIgnoreCase(AO_STYLE_PROPERTY) ? AoStyle.VANILLA : AoStyle.EVEN;
+        return !SPEC.isLoaded() ? AoStyle.EVEN : AO_STYLE.get();
     }
 
     /** Safe before the config file is loaded (e.g. during early startup), where {@code get()} would throw. */

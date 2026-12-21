@@ -33,7 +33,7 @@ public class FlatLightPipelineMixin {
 	 */
 	@Overwrite
 	private int getOffsetLightmap(BlockPos pos, Direction face) {
-		if (!ColoredLightEngine.isEnabled()) {
+		if (!ColoredLightEngine.activeFor(this.lightCache.getWorld())) {
 			// Replicate vanilla/Sodium logic
 			int word = this.lightCache.get(pos);
 			if (LightDataAccess.unpackEM(word)) {
@@ -79,7 +79,7 @@ public class FlatLightPipelineMixin {
 	 */
 	@Overwrite
 	public void calculate(ModelQuadView quad, BlockPos pos, QuadLightData out, Direction cullFace, Direction lightFace, boolean shade) {
-		if (!ColoredLightEngine.isEnabled()) {
+		if (!ColoredLightEngine.activeFor(this.lightCache.getWorld())) {
 			// Replicate vanilla/Sodium logic
 			int lightmap = 0;
 			if (cullFace != null) {

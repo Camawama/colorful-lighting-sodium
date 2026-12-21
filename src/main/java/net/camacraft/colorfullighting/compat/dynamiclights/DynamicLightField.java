@@ -88,6 +88,14 @@ public final class DynamicLightField {
     private static volatile int updateInterval = Math.max(1, Math.min(MAX_UPDATE_INTERVAL, Integer.getInteger("colorfullighting.slabUpdateTicks", 1)));
     /** A spot's cells this near its position are always spread from, and so are cells this near its widened cone (cells). */
     private static final double NEAR_KEEP = 2.5, SKIRT = 1.75;
+    /*
+     * A spot's light goes round corners as a lamp's does: its detour weighed against the reach it has left, like a point
+     * light's (2.14.14). 2.14.12 gave spots a straight line of sight (a cell lit only as far as the straight line to it was
+     * open) and cut their way round a corner at three blocks of detour: hard shadows behind every block in a beam, the very
+     * ray-cast shadows that were taken out on 2026-11-09, and both were worked out from the cell the light stood in, so their
+     * edges jumped a block whenever the holder moved and changed with each zoom step of a flashlight. Removed, not switched:
+     * dynamic light never casts straight-line shadows.
+     */
 
     /**
      * Switch (2.14.5, off by default): {@code -Dcolorfullighting.shipGrid=true} gives a light on a moving structure (a lamp on a
@@ -186,11 +194,23 @@ public final class DynamicLightField {
         float[] builtAxes;
         /** A block in its box changed (in the structure, or in the world round it): it is looked at again. */
         volatile boolean structureDirty;
+        /**
+         * The class its light's reach asks for (2.14.12), and whether this slab is of a smaller one (its class's slots were
+         * taken): then the light is drawn up to the slab's edge only, never past it with nothing in its way.
+         */
+        final int want;
+        final boolean cut;
 
         Slab(long key, int cls, int slot) {
+            this(key, cls, slot, cls);
+        }
+
+        Slab(long key, int cls, int slot, int want) {
             this.key = key;
             this.cls = cls;
             this.slot = slot;
+            this.want = want;
+            this.cut = cls < want;
         }
 
         int originX() { return cellX - HALF[cls]; }
@@ -345,13 +365,14 @@ public final class DynamicLightField {
             out[0] = (float) (x + a[0] * cx + a[3] * cy + a[6] * cz - camera.x);
             out[1] = (float) (y + a[1] * cx + a[4] * cy + a[7] * cz - camera.y);
             out[2] = (float) (z + a[2] * cx + a[5] * cy + a[8] * cz - camera.z);
-            out[3] = s.cls * 1000 + (structureIndex + 1) * 100 + s.slot;
+            out[3] = (s.cut ? s.cls + 3 : s.cls) * 1000 + (structureIndex + 1) * 100 + s.slot;
             return true;
         }
         out[0] = (float) (s.originX() - camera.x);
         out[1] = (float) (s.originY() - camera.y);
         out[2] = (float) (s.originZ() - camera.z);
-        out[3] = s.cls * 1000 + s.slot;
+        // a slab smaller than its light's reach (2.14.12): its class plus 3, nothing drawn past its edge
+        out[3] = (s.cut ? s.cls + 3 : s.cls) * 1000 + s.slot;
         return true;
     }
 
@@ -384,7 +405,7 @@ public final class DynamicLightField {
             if (x >= 0 && y >= 0 && z >= 0 && x < side && y < side && z < side) {
                 int i = ((z * side + y) * side + x) * 4;
                 float detour = (data[i + 3] & 0xFF) / 255f * half;
-                float share = remaining <= 1.0e-3 ? 0f : (float) Math.max(0.0, Math.min(1.0, 1.0 - detour / remaining));
+                float share = share(detour, remaining, half);
                 r = (data[i] & 0xFF) / 255f * share;
                 g = (data[i + 1] & 0xFF) / 255f * share;
                 b = (data[i + 2] & 0xFF) / 255f * share;
@@ -400,16 +421,32 @@ public final class DynamicLightField {
             return true;
         }
         if (x < 0 || y < 0 || z < 0 || x >= side || y >= side || z >= side) {
-            out[0] = out[1] = out[2] = 1f;
+            // past a slab smaller than its light's reach: nothing (2.14.12)
+            out[0] = out[1] = out[2] = s.cut ? 0f : 1f;
             return true;
         }
         int i = ((z * side + y) * side + x) * 4;
         float detour = (data[i + 3] & 0xFF) / 255f * half;
-        float share = remaining <= 1.0e-3 ? 0f : (float) Math.max(0.0, Math.min(1.0, 1.0 - detour / remaining));
+        float share = share(detour, remaining, half);
         out[0] = (data[i] & 0xFF) / 255f * share;
         out[1] = (data[i + 1] & 0xFF) / 255f * share;
         out[2] = (data[i + 2] & 0xFF) / 255f * share;
         return true;
+    }
+
+    /**
+     * The share of a light a cell gets for the detour its light takes to get there (blocks), with the reach the light has left
+     * there; the same as the shaders' {@code cl_dynVisibility}. The detour is weighed against the reach left, but never against
+     * more than the slab's half size (2.14.14): a cell the light never reached is stored as a detour of the half size, and a beam
+     * with more reach left than that (a headlight of 63 to 90 blocks, a flashlight zoomed to 90) kept 16 to 43 percent of its
+     * light behind a solid floor or wall near it. With the cap such a cell gets nothing, and the share still falls continuously
+     * as a detour grows (2.14.12's cut of never-reached cells to nothing made a step where the light's way round crossed the
+     * slab's edge, which flickered as the light moved). A light with less reach left than the half size is weighed as before.
+     */
+    static float share(float detour, double remaining, int half) {
+        double against = Math.min(remaining, half);
+        if (against <= 1.0e-3) return 0f;
+        return (float) Math.max(0.0, Math.min(1.0, 1.0 - detour / against));
     }
 
     /** Once a client tick, after the level's sources were gathered: gives the nearest lights slabs and rebuilds the ones that need it. */
@@ -439,26 +476,52 @@ public final class DynamicLightField {
         }
         VoxelOcclusion.keepWorld(structures);
         inside.sort((a, b) -> Double.compare(dist2(a, cam), dist2(b, cam)));
-        // the lights that get a slab this tick: the nearest of each class, up to its slots
+        // the lights that get a slab this tick (2.14.12): a light keeps the slab it has while that slab's class has room, the
+        // nearest first (a light in a smaller class than its reach asks for moves up when its own class has room); the others
+        // take their own class's free slots, nearest first, and failing that a smaller class's: a slab that holds less than
+        // the light's reach, the light drawn up to its edge. Before, a light past its class's slots (the fifth long beam near
+        // the camera: four slots of the largest class) had no slab and was drawn with nothing in its way, through floors.
         int[] taken = new int[3];
         Map<Long, Light> wanted = new HashMap<>();
-        int[] clsOf = new int[inside.size()];
+        Map<Long, Integer> assigned = new HashMap<>();
         List<Light> chosen = new ArrayList<>();
-        for (Light l : inside) {
-            int cls = classOf(l);
-            // the textures (and so the slot counts) exist once a pass has bound them; until then no light has a slab
-            if (bySlot[cls] == null || taken[cls] >= slots[cls]) continue;
-            taken[cls]++;
-            clsOf[chosen.size()] = cls;
-            chosen.add(l);
-            wanted.put(l.key, l);
+        List<Integer> chosenCls = new ArrayList<>();
+        for (int pass = 0; pass < 3; pass++) {
+            for (Light l : inside) {
+                if (assigned.containsKey(l.key)) continue;
+                int want = classOf(l);
+                Slab had = byKey.get(l.key);
+                int cls = -1;
+                if (pass == 0) {
+                    // a slab of its own class
+                    if (had != null && had.want == want && had.cls == want && room(taken, want)) cls = want;
+                } else if (pass == 1) {
+                    // a slab of a smaller class: its own class if there is room now, else the one it has
+                    if (had == null || had.want != want || had.cls >= want) continue;
+                    if (room(taken, want)) cls = want;
+                    else if (room(taken, had.cls)) cls = had.cls;
+                } else {
+                    for (int c = want; c >= 0 && cls < 0; c--) if (room(taken, c)) cls = c;
+                }
+                if (cls < 0) continue;
+                taken[cls]++;
+                assigned.put(l.key, cls);
+                chosen.add(l);
+                chosenCls.add(cls);
+                wanted.put(l.key, l);
+            }
         }
+        // the lights in the volume with no slab at all (every class full): not drawn, rather than drawn through the blocks
+        Set<Long> without = new HashSet<>();
+        for (Light l : inside) if (!assigned.containsKey(l.key)) without.add(l.key);
+        unslotted = without;
         long now = level.getGameTime();
         // slabs whose light is gone, or changed class, are freed
         for (Map.Entry<Long, Slab> e : new ArrayList<>(byKey.entrySet())) {
             Slab s = e.getValue();
             Light l = wanted.get(e.getKey());
-            if (l != null && classOf(l) == s.cls) {
+            Integer cls = assigned.get(e.getKey());
+            if (l != null && cls != null && cls == s.cls && s.want == classOf(l)) {
                 s.lastSeen = now;
                 s.dropped = false;
                 continue;
@@ -476,13 +539,13 @@ public final class DynamicLightField {
         List<Job> jobs = new ArrayList<>();
         for (int i = 0; i < chosen.size(); i++) {
             Light l = chosen.get(i);
-            int cls = clsOf[i];
+            int cls = chosenCls.get(i);
             Slab s = byKey.get(l.key);
             if (s == null) {
                 if (bySlot[cls] == null) continue; // the textures aren't up yet (no render pass has bound them)
                 int slot = freeSlot(cls);
                 if (slot < 0) continue;
-                s = new Slab(l.key, cls, slot);
+                s = new Slab(l.key, cls, slot, classOf(l));
                 s.lastSeen = now;
                 bySlot[cls][slot] = s;
                 byKey.put(l.key, s);
@@ -597,11 +660,14 @@ public final class DynamicLightField {
 
     private static void queueNow(Light l, ClientLevel level) {
         if (byKey.containsKey(l.key)) return;
-        int cls = classOf(l);
-        if (bySlot[cls] == null) return;
-        int slot = freeSlot(cls);
+        int want = classOf(l), cls = -1, slot = -1;
+        for (int c = want; c >= 0 && slot < 0; c--) {
+            if (bySlot[c] == null) continue;
+            slot = freeSlot(c);
+            cls = c;
+        }
         if (slot < 0) return;
-        Slab s = new Slab(l.key, cls, slot);
+        Slab s = new Slab(l.key, cls, slot, want);
         s.lastSeen = level.getGameTime();
         s.latest = l;
         s.building = true;
@@ -765,6 +831,23 @@ public final class DynamicLightField {
         return s != null && s.uploaded && s.structure;
     }
 
+    /** Whether a class has a slot left this tick (its textures bound and its slots not all taken). */
+    private static boolean room(int[] taken, int cls) {
+        return bySlot[cls] != null && taken[cls] < slots[cls];
+    }
+
+    /** The lights in the block volume that got no slab at the last tick, every class being full (2.14.12). */
+    private static volatile Set<Long> unslotted = Set.of();
+
+    /**
+     * Whether a light is in the block volume with no slab to be had (2.14.12): it is not drawn (the shaders take its level as 0,
+     * the samples leave it out) rather than drawn with nothing in its way. A light the field hasn't seen yet, or whose slab is
+     * being built, is not one of them.
+     */
+    public static boolean unslotted(long key) {
+        return enabled && unslotted.contains(key);
+    }
+
     /** The slab class a light's reach wants (0 to 2); a reach beyond the largest is cut to it. */
     private static int classOf(Light l) {
         int reach = (int) Math.ceil(Math.max(1f, l.range));
@@ -814,7 +897,7 @@ public final class DynamicLightField {
         Slab slab = job.slab;
         // the light as it is now, not as it was when the build was asked for
         Light l = slab.latest;
-        if (l == null || classOf(l) != slab.cls) l = job.light;
+        if (l == null || classOf(l) != slab.want) l = job.light;
         // a check alone stands only while the light is where the check was asked for
         boolean checkOnly = job.checkOnly && l.cellX() == job.light.cellX() && l.cellY() == job.light.cellY() && l.cellZ() == job.light.cellZ()
                 && l.round() == job.light.round() && l.spot == job.light.spot;
@@ -1150,6 +1233,9 @@ public final class DynamicLightField {
             out[oi] = (byte) Math.round(transR[li] * 255f);
             out[oi + 1] = (byte) Math.round(transG[li] * 255f);
             out[oi + 2] = (byte) Math.round(transB[li] * 255f);
+            // the detour alone, for spots as for points: the readers weigh it against the reach left, at most the half size
+            // (share()), so a cell the light never reached (255, a detour of the half size) and one reached by a detour as long
+            // get nothing, and the share falls continuously in between
             out[oi + 3] = (byte) Math.min(255, Math.round(detour / half * 255f));
             if (path >= half) continue; // the slab's edge: nothing beyond is kept
             if (exactPrune && li != si) {

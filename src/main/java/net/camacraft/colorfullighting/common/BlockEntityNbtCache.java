@@ -195,7 +195,8 @@ public final class BlockEntityNbtCache {
         tracked.seeded = true;
 
         if (changed && allowRelight) {
-            ((LevelAttachments) level).colorfullighting$getEngine().onBlockLightPropertiesChanged(pos);
+            ColoredLightEngine engine = ColoredLightEngine.of(level);
+            if (engine != null) engine.onBlockLightPropertiesChanged(pos);
         }
     }
 
