@@ -112,7 +112,9 @@
 	"minecraft:crimson_nylium": "red;A",
 	"minecraft:flowering_azalea": "magenta;5",
 	"minecraft:glow_lichen": "#b1ebfc;6",
+	"minecraft:open_eyeblossom": "#ee7a18;5",
 	"minecraft:pitcher_plant": "cyan;6",
+	"minecraft:potted_open_eyeblossom": "#ee7a18;5",
 	"minecraft:red_mushroom": "red",
 	"minecraft:sea_pickle": {
 		"states": {

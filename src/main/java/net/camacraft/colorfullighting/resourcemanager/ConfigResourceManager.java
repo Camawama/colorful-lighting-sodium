@@ -146,17 +146,21 @@ public class ConfigResourceManager implements ResourceManagerReloadListener {
 
     /**
      * Entries for blocks from mods that are not installed are expected (the built-in config ships
-     * optional-mod entries) — skip them quietly instead of warning on every reload.
+     * optional-mod entries) — skip them quietly instead of warning on every reload. So are the built-in config's
+     * entries for vanilla blocks of a later version (the open eyeblossom, 1.21.4), which exist here only with a mod that
+     * brings them back under their own names (Vanilla Backport); in another pack an unknown vanilla block is a slip and
+     * still warned about.
      */
-    private static boolean missingOptionalBlock(ResourceLocation key) {
-        return key != null && !"minecraft".equals(key.getNamespace()) && !BuiltInRegistries.BLOCK.containsKey(key);
+    private static boolean missingOptionalBlock(ResourceLocation key, String sourcePackId) {
+        return key != null && !BuiltInRegistries.BLOCK.containsKey(key)
+                && (!"minecraft".equals(key.getNamespace()) || sourcePackId.startsWith(ColorfulLighting.MOD_ID));
     }
 
     private static void processEmitterEntries(JsonObject object, String sourcePackId, HashMap<ResourceLocation, VariantList<Config.ColorEmitter>> emitters) {
         for (var entry : object.entrySet()) {
             try {
                 var key = ResourceLocation.tryParse(entry.getKey());
-                if(missingOptionalBlock(key)) continue;
+                if(missingOptionalBlock(key, sourcePackId)) continue;
                 if(!BuiltInRegistries.BLOCK.containsKey(key)) throw new IllegalArgumentException("Couldn't find block "+key);
                 emitters.put(key, VariantList.fromJsonElement(entry.getValue(), Config.ColorEmitter::fromJsonElement));
             }
@@ -170,7 +174,7 @@ public class ConfigResourceManager implements ResourceManagerReloadListener {
         for (var entry : object.entrySet()) {
             try {
                 var key = ResourceLocation.tryParse(entry.getKey());
-                if(missingOptionalBlock(key)) continue;
+                if(missingOptionalBlock(key, sourcePackId)) continue;
                 if(!BuiltInRegistries.BLOCK.containsKey(key)) throw new IllegalArgumentException("Couldn't find block "+key);
                 filters.put(key, VariantList.fromJsonElement(entry.getValue(), Config.ColorFilter::fromJsonElement));
             }
@@ -184,7 +188,7 @@ public class ConfigResourceManager implements ResourceManagerReloadListener {
         for (var entry : object.entrySet()) {
             try {
                 var key = ResourceLocation.tryParse(entry.getKey());
-                if(missingOptionalBlock(key)) continue;
+                if(missingOptionalBlock(key, sourcePackId)) continue;
                 if(!BuiltInRegistries.BLOCK.containsKey(key)) throw new IllegalArgumentException("Couldn't find block "+key);
                 absorbers.put(key, VariantList.fromJsonElement(entry.getValue(), Config.ColorEmitter::fromJsonElement));
             }

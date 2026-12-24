@@ -6,6 +6,14 @@ Planned
 - keep Valkyrien Skies compatibility on every version where VS exists
 - add Sable / Create Aeronautics compatibility alongside Valkyrien Skies where possible
 
+2026-12-22 (2.14.17)
+- The open eyeblossom glows a dim orange, in the ground and in a pot (emitters.json, `minecraft:open_eyeblossom` and
+  `minecraft:potted_open_eyeblossom`, 5, the colour of its eye); a closed one gives no light. The block is Minecraft
+  1.21.4's and has the same name with Vanilla Backport on 1.20.1, so the entry serves both.
+- The mod's own light files may name vanilla blocks of a later version: where the block doesn't exist the entry is left
+  out without a warning (`ConfigResourceManager.missingOptionalBlock`). An unknown vanilla block in another resource pack
+  is still reported.
+
 2026-12-18 (2.14.16)
 - Flywheel turned itself off on NVIDIA cards (Create's moving parts, contraptions and every other Flywheel-drawn
   object fell back to the slow vanilla path, and `/flywheel backend` found neither backend available): 2.14.14's
